@@ -1,0 +1,52 @@
+name: Syn native workspace host
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  native-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          version: "0.12.23"
+          python-version: "3.12"
+          enable-cache: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-user-session libgmp-dev
+      - run: uv sync --locked --dev
+      - name: Verify native profile and encrypted RPC fault contracts
+        run: uv run --locked python -m pytest -q tests/test_native_host.py tests/test_remote_rpc.py tests/test_pubsub.py
+      - name: Build native runtime candidates
+        run: |
+          uv build --wheel --out-dir artifacts/native-host/wheels
+          uv build --wheel packages/syn-client --out-dir artifacts/native-host/wheels
+          sudo -E .venv/bin/python scripts/prepare_agent_runtime.py --source-prefix "$GITHUB_WORKSPACE/.venv" --wheels "$GITHUB_WORKSPACE/artifacts/native-host/wheels" --destination /opt/syn-native-host-runtime --uv "$(command -v uv)"
+          sudo chmod 755 /opt/syn-native-host-runtime
+      - name: Genuine native custody and base-OS lifecycle on disposable accounts
+        run: sudo -E dbus-run-session -- /opt/syn-native-host-runtime/runtime/bin/python -I -B scripts/ci_native_host.py --python /opt/syn-native-host-runtime/runtime/bin/python
+      - name: Record completion assessment
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path('artifacts/native-host/assessment.json')
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_text(json.dumps({'Blogworthiness': 'FAIL', 'reason': 'Routine qualification; the native workspace feature story remains with its owning implementation task.', 'result': os.environ['RESULT'], 'source_evidence': [os.environ['GITHUB_SERVER_URL'] + '/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + os.environ['GITHUB_RUN_ID']]}) + '\n')
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: native-host-source-qualification
+          path: artifacts/native-host/
+          if-no-files-found: error
+          retention-days: 14

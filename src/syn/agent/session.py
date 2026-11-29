@@ -50,7 +50,7 @@ def scope():
             "namespaces": {name: os.readlink(f"/proc/self/ns/{name}") for name in ("pid", "mnt", "net", "user", "ipc", "uts", "cgroup")}}
 
 
-def _start_keyring():
+def _start_keyring(*, unlock_native=True):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     private_directory(runtime)
     control = runtime / "keyring"
@@ -71,7 +71,8 @@ def _start_keyring():
             if time.monotonic() >= deadline:
                 raise SynProtocolError("Private native credential service did not become ready")
             time.sleep(0.05)
-        unlock()
+        if unlock_native:
+            unlock()
         return daemon
     except BaseException:
         _stop(daemon)
@@ -110,7 +111,8 @@ def require_scope():
     return observed
 
 
-def _run_locked(args, observed):
+def _run_locked(args, observed, *, server_type=service.AgentServer, serve_module="syn.agent",
+                status_reader=agent_status, session_profile="syn.agent-session/1"):
     directory = args.state_dir
     daemon, child = None, None
     try:
@@ -127,7 +129,7 @@ def _run_locked(args, observed):
                 or config["group_id"] != args.group_id or config["group_epoch"] > args.group_epoch
                 or config["device_profile"] != args.approved_device_profile):
             raise SynProtocolError("Retained Agent configuration differs from selected deployment policy")
-        _output({"profile": "syn.agent-session/1", "created": created, "configuration_sha256": config_sha, "scope": observed})
+        _output({"profile": session_profile, "created": created, "configuration_sha256": config_sha, "scope": observed})
         with selectors.DefaultSelector() as selector:
             selector.register(sys.stdin.buffer, selectors.EVENT_READ)
             while True:
@@ -196,19 +198,19 @@ def _run_locked(args, observed):
                     if payload is not None:
                         raise SynProtocolError("Node lifecycle operation takes no caller-controlled parameters")
                     from .group import load_group
-                    server = service.AgentServer(config_path)
+                    server = server_type(config_path)
                     certificate = load_group(config, server.expected_hash)
                     if certificate["body"]["group_epoch"] != args.group_epoch:
                         raise SynProtocolError("Current group epoch differs from selected deployment policy")
                     _stop(child)
-                    child = subprocess.Popen([sys.executable, "-I", "-B", "-m", "syn.agent", "serve", "--config", str(config_path)],
+                    child = subprocess.Popen([sys.executable, "-I", "-B", "-m", serve_module, "serve", "--config", str(config_path)],
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     deadline = time.monotonic() + 10
                     while True:
                         if child.poll() is not None:
                             raise SynProtocolError("Owned Agent node refused startup")
                         try:
-                            value = agent_status(socket_path=directory / "agent.sock", owner_uid=os.getuid(),
+                            value = status_reader(socket_path=directory / "agent.sock", owner_uid=os.getuid(),
                                 expected_hash=server.expected_hash, expected_operator=config["expected_operator"],
                                 expected_version=service.runtimeContract().runtime_version, configuration_sha256=config_sha,
                                 assignment_sha256=server.assignment_sha, expected_group=config["group_id"], expected_epoch=args.group_epoch)
