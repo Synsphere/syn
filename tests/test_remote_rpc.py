@@ -175,3 +175,19 @@ def test_response_cache_retains_duplicates_backpressures_and_expires(fixture, mo
         packet.update(issued_at=now, deadline=now + 15)
         assert right.serve_once(handler) == 1
         assert len(executed) == 2 and len(right.completed) == 1
+
+
+@pytest.mark.parametrize("interval", [True, 0, 0.0001, 1, float("inf"), float("nan"), "fast"])
+def test_native_polling_interval_is_bounded_and_not_a_boolean(fixture, interval):
+    with connected(fixture) as (nodes, _relay, _captured, _selected):
+        left, _right = endpoints(nodes)
+        with pytest.raises(SynProtocolError, match="polling interval"):
+            Endpoint(left.carrier, peer_boots=left.peer_boots, poll_interval=interval)
+
+
+def test_fast_native_polling_retains_scope_and_does_not_change_the_default(fixture):
+    with connected(fixture) as (nodes, _relay, _captured, _selected):
+        left, _right = endpoints(nodes)
+        assert left.poll_interval == 0.02
+        fast = Endpoint(left.carrier, peer_boots=left.peer_boots, poll_interval=0.001)
+        assert fast.poll_interval == 0.001 and fast.peer_boots == left.peer_boots

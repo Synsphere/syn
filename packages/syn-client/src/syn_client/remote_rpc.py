@@ -74,7 +74,8 @@ class Endpoint:
     native custody, a network transport, or application execution permission.
     """
 
-    def __init__(self, carrier, *, peer_boots, clock=time.time, monotonic=time.monotonic):
+    def __init__(self, carrier, *, peer_boots, clock=time.time, monotonic=time.monotonic,
+                 poll_interval=0.02):
         self.carrier = carrier
         self.selected = scope(carrier.selected)
         self.node, self.boot = carrier.node, carrier.boot
@@ -85,6 +86,9 @@ class Endpoint:
         for node, boot in self.peer_boots.items():
             hex_bytes(node, 32, "RPC peer")
             hex_bytes(boot, 16, "RPC peer boot")
+        if type(poll_interval) not in (int, float) or not 0.001 <= poll_interval <= 0.1:
+            raise SynProtocolError("RPC polling interval exceeds its bounded native range")
+        self.poll_interval = float(poll_interval)
         self.clock, self.monotonic = clock, monotonic
         self.sequences = {}
         self.completed = OrderedDict()
@@ -177,7 +181,7 @@ class Endpoint:
                                 or reply["request_sha256"] != commitment or reply["deadline"] != packet["deadline"]):
                             raise SynProtocolError("RPC reply differs from the exact fresh request")
                         return Reply(packet, reply, receipt)
-                    time.sleep(0.02)
+                    time.sleep(self.poll_interval)
             except Exception as error:
                 self.fenced = True
                 raise OutcomeUnknown(packet) from error
