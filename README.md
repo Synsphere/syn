@@ -14,6 +14,11 @@ The [SYN-R05 private pub-sub contract](docs/development/private-pubsub.md)
 connects real Agent identities to encrypted heartbeat transport and separate
 Potbot Cog admission. Publication and qualified host behavior retain their own gates.
 
+The current source adds [one scoped enrollment unlock](docs/development/enrollment-session.md)
+for a Windows-owned Operator and explicit recovery of interrupted initial group
+delivery to the same adopted Agent key. The guide includes the protocol diagram,
+controller API and separate release/installed-host verification requirements.
+
 ## Official release
 
 [Syn v0.4.0](https://github.com/Synsphere/syn/releases/tag/v0.4.0) is the signed,

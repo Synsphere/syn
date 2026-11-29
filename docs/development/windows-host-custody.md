@@ -8,6 +8,21 @@ and private group derivation are evaluated on Windows. The broker never has a
 `get` or `export` RPC for root entropy or extended private keys. Its named pipe
 has an explicit Windows-user DACL and rejects remote clients.
 
+## Scoped enrollment unlock
+
+The optional [enrollment-session API](enrollment-session.md) replaces copied
+per-step approvals for an explicitly selected Windows-owned deployment. One
+native owner decision authorizes only its exact temporary Agent keys and pledge
+digests, operator, network, group and epoch, for a bounded broker lifetime.
+Expiry, relock, changed scope or broker loss fences the private bearer. The
+session never persists a broader epoch approval or grants root export.
+
+![One unlock within a bounded broker lifetime](media/syn-enrollment-session.svg)
+
+Generated protocol illustration, not running-host evidence. Agent keystores
+remain independent and retain their own private unlock lifetimes. Standalone
+operations outside this optional session retain their native confirmations.
+
 ## First launch
 
 1. Start from a full Syn checkout using `Start-Syn.cmd`. The launcher obtains

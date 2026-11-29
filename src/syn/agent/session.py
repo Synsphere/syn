@@ -175,6 +175,14 @@ def _run_locked(args, observed, *, server_type=service.AgentServer, serve_module
                     exact(payload, {"grant", "request", "group"}, "initial group handoff")
                     value = adopt_group_key(config, directory, grant_packet=payload["grant"], request_packet=payload["request"],
                                              envelope=payload["group"], now=int(time.time()))
+                elif op == "prepare-group-recovery":
+                    from .group_recovery import prepare
+                    exact(payload, {"receipt"}, "initial group recovery preparation")
+                    value = prepare(config, directory, payload["receipt"], now=int(time.time()))
+                elif op == "adopt-group-recovery":
+                    from .group_recovery import adopt
+                    exact(payload, {"receipt", "request", "group"}, "initial group recovery delivery")
+                    value = adopt(config, directory, payload["receipt"], payload["request"], payload["group"], now=int(time.time()))
                 elif op == "prepare-group-rollover":
                     from .group_rollover import prepare_rollover
                     if payload is not None:

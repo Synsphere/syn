@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
+from contextvars import ContextVar
 
 from syn_client.operator_protocol import SynProtocolError
 
@@ -18,10 +19,18 @@ from syn_client.operator_protocol import SynProtocolError
 # The broker serializes vault operations and may be displaying a native
 # approval dialog. Waiting for a free pipe must not share the short response
 # budget, and must never cause a submitted mutation to be replayed.
+_ENROLLMENT_TOKEN = ContextVar("syn_enrollment_session_token", default=None)
+_SESSION_SIGN_DOMAINS = (
+    b"syn.operator.confidential-enrollment.v1\0", b"syn.agent.candidates.v2\0",
+    b"syn.agent.group-certificate.v1\0", b"syn.agent.group-seal.v1\0",
+    b"syn.agent.inheritance.grant.v1\0", b"syn.agent.inheritance.recovery.v1\0",
+    b"syn.operator.agent-adoption.v1\0",
+)
+
 CONNECT_TIMEOUT_SECONDS = 300
 RESPONSE_TIMEOUT_SECONDS = 30
 APPROVAL_TIMEOUT_SECONDS = 300
-_APPROVAL_OPERATIONS = {"create", "group_key", "dag_anchor", "peer_record", "sign", "seal_selected_key"}
+_APPROVAL_OPERATIONS = {"create", "group_key", "dag_anchor", "peer_record", "sign", "seal_selected_key", "enrollment_begin"}
 _BRIDGE_FAILURES = {
     "input-invalid": "request validation failed before submission",
     "connect-timeout": "the serialized Windows broker remained busy or unavailable before submission",
@@ -140,6 +149,12 @@ class HostHdOperatorSigner:
             raise SynProtocolError("Upgrade Windows custody before enrollment: selected-key sealing is unavailable")
 
     def _call(self, operation, **arguments):
+        token = _ENROLLMENT_TOKEN.get()
+        scoped = operation in {"group_key", "seal_selected_key"}
+        if operation == "sign" and isinstance(arguments.get("payload"), str):
+            scoped = bytes.fromhex(arguments["payload"]).startswith(_SESSION_SIGN_DOMAINS)
+        if token is not None and scoped:
+            arguments = {**arguments, "enrollment_token": token}
         return request({"op": operation, "service": self.service, "account": self.account,
                         "pin": self.expected_public_hash.hex(), **arguments})
 
