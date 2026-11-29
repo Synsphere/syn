@@ -31,7 +31,7 @@ def stop(process):
             process.wait(5)
 
 
-def qualify(python, root, nodes, sessions, workspace, group):
+def qualify(python, root, nodes, sessions, workspace, group, *, request_handler=None, exercise=None, poll_interval=0.02):
     assert os.getuid() == 0 and os.environ.get("GITHUB_ACTIONS") == "true"
     folder = root / "transport"
     folder.mkdir(mode=0o700)
@@ -93,7 +93,7 @@ def qualify(python, root, nodes, sessions, workspace, group):
                 selected_scope=selected, expected_boot=boots[node_hashes[index]])
             carrier = NativeCarrier(**options)
             carrier.exchange("status")
-            endpoints.append(Endpoint(carrier, peer_boots=boots))
+            endpoints.append(Endpoint(carrier, peer_boots=boots, poll_interval=poll_interval))
             pins.append(dict(socket_path=options["socket_path"], owner_uid=options["owner_uid"],
                 expected_policy=nodes[index]["readiness"]["status"]["policy"], expected_hash=node_hashes[index],
                 expected_operator=operator, expected_version=agent["runtime"]["runtime_version"],
@@ -103,15 +103,19 @@ def qualify(python, root, nodes, sessions, workspace, group):
         errors = []
 
         def handler(method, params, receipt):
-            assert method == "host.qualify" and set(params) == {"challenge"}
             assert receipt["envelope"]["header"]["node"] == node_hashes[0]
-            return {"nativeStatus": native_host_status(challenge=params["challenge"], **pins[1])}
+            if method == "host.qualify":
+                assert set(params) == {"challenge"}
+                return {"nativeStatus": native_host_status(challenge=params["challenge"], **pins[1])}
+            if request_handler is None:
+                raise AssertionError("No additional native fixture operation is installed")
+            return request_handler(method, params, receipt)
 
         def serve():
             try:
                 while not stopped.is_set():
                     endpoints[1].serve_once(handler)
-                    stopped.wait(0.02)
+                    stopped.wait(poll_interval)
             except Exception as error:
                 errors.append(type(error).__name__)
 
@@ -126,8 +130,11 @@ def qualify(python, root, nodes, sessions, workspace, group):
             assert fresh["boot_id"] == boots[node_hashes[1]]
             assert not fresh["execution_authorized"]
             assert reply.native_receipt["envelope"]["header"]["node"] == node_hashes[1]
-            return {"fixture": "native_keystores_two_accounts_one_ci_kernel_loopback", "physical_two_host_acceptance": False,
+            result = {"fixture": "native_keystores_two_accounts_one_ci_kernel_loopback", "physical_two_host_acceptance": False,
                 "routes": proofs, "fresh_native_reply": reply.result["nativeStatus"], "rpc_reply": reply.packet}
+            if exercise is not None:
+                result["application"] = exercise(endpoints, {"nodes": nodes, "node_hashes": node_hashes, "scope": selected})
+            return result
         finally:
             stopped.set()
             worker.join(5)

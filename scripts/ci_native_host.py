@@ -21,7 +21,7 @@ import subprocess
 import sys
 import termios
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from syn.agent.enrollment import reserve_offer
 from syn.agent.group import seal_group_key
@@ -135,7 +135,7 @@ class Session:
         os.close(self.master)
 
 
-def main():
+def main(*, workspace_id=None, node_ids=None, request_handler=None, exercise=None):
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", type=Path, required=True)
@@ -144,10 +144,18 @@ def main():
         raise SystemExit("This acceptance owns disposable resources on the ephemeral Linux CI host only")
     python = args.python.absolute()
     assert python.is_file() and python.parent.resolve() == python.parent
+    group, workspace = str(uuid4()), str(uuid4())
+    # Optional composition belongs only to this disposable CI harness. It does
+    # not add a production enrollment flag or share an operator identity.
+    if workspace_id is not None:
+        assert type(workspace_id) is str and str(UUID(workspace_id)) == workspace_id
+        workspace = workspace_id
+    if node_ids is not None:
+        assert len(node_ids) == 2 and node_ids[0] != node_ids[1]
+        assert all(type(node) is str and str(UUID(node)) == node for node in node_ids)
     root = Path("/var/lib/syn-native-ci")
     root.mkdir(mode=0o755)
     root.chmod(0o755)
-    group, workspace = str(uuid4()), str(uuid4())
     accounts, evidence, sessions = [], [], []
     try:
         with ExitStack() as stack:
@@ -161,7 +169,7 @@ def main():
             config = operator / "operator.json"
             operate(config, "adoption-init")
             for index, uid in enumerate((53110, 53111)):
-                node = str(uuid4())
+                node = str(uuid4()) if node_ids is None else node_ids[index]
                 base = root / node
                 base.mkdir(mode=0o755)
                 home = base / "home"
@@ -234,7 +242,9 @@ def main():
                 item["readiness"] = fresh
                 active.append(session)
             from ci_native_route import qualify
-            transport = qualify(python, root, evidence, active, workspace, group)
+            transport = qualify(python, root, evidence, active, workspace, group,
+                request_handler=request_handler, exercise=exercise,
+                poll_interval=0.001 if exercise is not None else 0.02)
             for item, session in zip(evidence, active, strict=True):
                 session.process.wait(timeout=12)
                 assert session.process.returncode == 2 and not (session.root / "identity/agent.sock").exists()
