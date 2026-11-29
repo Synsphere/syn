@@ -18,6 +18,15 @@ from syn_client.native_host import CHALLENGE_PROFILE, STATUS_DOMAIN, STATUS_PROF
 from syn_client.operator_protocol import SynProtocolError, canonical, exact, parse
 
 
+def _same_file(before, after):
+    # Reading may update atime (including relatime on a fresh scope witness).
+    # Retain inode, ownership and content-change checks without mistaking that
+    # legitimate access-time update for replacement of the protected file.
+    fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink",
+              "st_size", "st_mtime_ns", "st_ctime_ns")
+    return all(getattr(before, field) == getattr(after, field) for field in fields)
+
+
 def load_policy(config_path, *, check_owner=True):
     # Keep the policy outside the account-owned identity directory. Initial
     # enrollment still requires an empty identity directory, and its owner
@@ -30,10 +39,10 @@ def load_policy(config_path, *, check_owner=True):
             or before.st_mode & 0o022 or before.st_nlink != 1 or not 0 < before.st_size <= 4096):
         raise SynProtocolError("Native execution policy requires a bounded controller-installed root-owned file")
     raw = path.read_bytes()
-    if path.lstat() != before:
+    if not _same_file(before, path.lstat()):
         raise SynProtocolError("Native execution policy changed while reading")
     value = policy(parse(raw))
-    if check_owner and value["owner_uid"] != os.getuid() or canonical(value) != raw:
+    if (check_owner and value["owner_uid"] != os.getuid()) or canonical(value) != raw:
         raise SynProtocolError("Native execution policy differs from the actual process owner or canonical bytes")
     return value
 
@@ -49,7 +58,7 @@ def _namespace_witness(config_path):
     raw = path.read_bytes()
     value = exact(parse(raw), {"profile", "boot_id", "namespaces", "policy_sha256"}, "native scope witness")
     names = {"pid", "mnt", "net", "user", "ipc", "uts", "cgroup"}
-    if (path.lstat() != before or canonical(value) != raw or value["profile"] != "syn.native-host-root-scope/1"
+    if (not _same_file(before, path.lstat()) or canonical(value) != raw or value["profile"] != "syn.native-host-root-scope/1"
             or value["policy_sha256"] != hashlib.sha256(canonical(selected)).hexdigest()
             or value["boot_id"] != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
             or type(value["namespaces"]) is not dict or set(value["namespaces"]) != names):
