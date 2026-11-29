@@ -14,6 +14,8 @@ def main(argv=None):
     for name in ("serve", "daemon", "unlock", "custody", "write-scope"):
         sub = commands.add_parser(name)
         sub.add_argument("--config", type=Path, required=True)
+        if name == "unlock":
+            sub.add_argument("--create-keystore", action="store_true", help="explicitly create the native credential collection in the private terminal")
     for command in ("session", "init"):
         session = commands.add_parser(command)
         session.add_argument("--state-dir", type=Path, required=True)
@@ -39,7 +41,7 @@ def main(argv=None):
             from syn.operator.unlock import unlock
             require_scope(args.config)
             load_policy(args.config)
-            unlock()
+            unlock(create=args.create_keystore)
         elif args.operation == "courier":
             # All enrollment cryptography and native anchors remain in the
             # existing Agent implementation. This profile only changes launch.
