@@ -12,6 +12,21 @@ local acceptance, independent GitHub qualification and production admission.
 *Generated conceptual diagram. It illustrates authority and isolation; it is not
 hardware attestation or a screenshot of running nodes.*
 
+## Optional enrollment session and interrupted group delivery
+
+The new [scoped enrollment guide](enrollment-session.md) documents one native
+Windows owner unlock in place of repeated copied approval phrases. An explicit
+scope names the exact temporary keys and pledge digests, and can pin an existing
+selected key. For a new target it may delegate one signed Agent choice from its
+actual HD candidates. This is a bounded delegation; the original standalone
+terminal sequence below continues to describe the per-operation route.
+
+A failed initial group delivery retains its original one-use fence. Recovery
+requires the same confirmed selected identity, original receiver, a fresh native
+selected-key proof and current scope authorization. It retains encrypted replies
+before acknowledgement and refuses to overwrite existing or partial group
+custody. Source fixtures do not establish a production unlock or Cog admission.
+
 ## A node belongs to an Agent
 
 An Agent receives one assigned Syn identity and runs its own process under a

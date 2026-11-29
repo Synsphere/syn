@@ -86,6 +86,47 @@ def _is_context_receipt(payload):
     return True
 
 
+def _is_enrollment_pulse(payload, identity):
+    """Public signed receiver discovery carries no enrollment authority."""
+    domain = b"syn.operator.confidential-enrollment.v1\0"
+    if not payload.startswith(domain):
+        return False
+    raw = payload[len(domain):]
+    if len(raw) > 4096:
+        raise ValueError("Oversized public enrollment pulse")
+    body = json.loads(raw)
+    if (not isinstance(body, dict) or set(body) != {"profile", "signed_pulse", "encryption_public_key", "device_profile"}
+            or raw != canonical(body) or body["profile"] != "syn.confidential-enrollment-pulse/1"
+            or body["device_profile"] != "syn.host-bound-virtual-device/1"
+            or not _hex_string(body["encryption_public_key"], 64) or body["encryption_public_key"] == "00" * 32):
+        raise ValueError("Invalid canonical public enrollment pulse")
+    outer = body["signed_pulse"]
+    if not isinstance(outer, dict) or set(outer) != {"pulse", "operator_public_key", "signature"}:
+        raise ValueError("Invalid public enrollment pulse issuer")
+    pulse = outer["pulse"]
+    if (not isinstance(pulse, dict) or set(pulse) != {"schema_version", "type_ref", "network_id", "master_public_key_hash", "challenge", "issued_at", "expires_at"}
+            or type(pulse["schema_version"]) is not int or pulse["schema_version"] != 1
+            or pulse["type_ref"] != "synny://type/syn-operator-pulse-v1"
+            or not isinstance(pulse["network_id"], str) or re.fullmatch(r"[a-z][a-z0-9-]{0,63}", pulse["network_id"]) is None
+            or pulse["master_public_key_hash"] != identity["base_public_key_hash"]
+            or outer["operator_public_key"] != identity["base_public_key"]
+            or not _hex_string(pulse["challenge"], 64) or pulse["challenge"] == "00" * 32
+            or not _hex_string(outer["signature"], 128)
+            or type(pulse["issued_at"]) is not int or type(pulse["expires_at"]) is not int):
+        raise ValueError("Invalid bounded public enrollment pulse")
+    import time
+    if not 1 <= pulse["issued_at"] <= int(time.time()) <= pulse["expires_at"] or not 1 <= pulse["expires_at"] - pulse["issued_at"] <= 300:
+        raise ValueError("Stale public enrollment pulse")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.exceptions import InvalidSignature
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(outer["operator_public_key"])).verify(
+            bytes.fromhex(outer["signature"]), b"syn.operator.pulse.v1\0" + canonical(pulse))
+    except (ValueError, InvalidSignature) as error:
+        raise ValueError("Public enrollment pulse signature differs from its pinned issuer") from error
+    return True
+
+
 def _hex_string(value, length):
     return isinstance(value, str) and len(value) == length and re.fullmatch(r"[0-9a-f]+", value) is not None
 
@@ -233,14 +274,82 @@ class Authority:
     def __init__(self, store, *, approve: Callable[[str], bool] | None = None):
         self.store = store
         self.approve = approve or (lambda _: False)
+        self._enrollment_session = None
+        self._enrollment_request = False
 
     def request(self, req):
         if not isinstance(req, dict) or len(canonical(req)) > MAX_REQUEST:
             raise ValueError("Malformed or oversized host custody request")
         op = req.get("op")
+        session_operations = {"enrollment_begin", "enrollment_check", "enrollment_end"}
+        if op not in session_operations and "enrollment_token" not in req:
+            return self._request(req)
+        from .enrollment_session import EnrollmentSession
+        service, account, pin = req.get("service"), req.get("account"), req.get("pin")
+        check_account(service, account)
+        if service != "syn.operator":
+            raise ValueError("Enrollment sessions require a pinned Operator authority")
+        seed, identity = self.store.identity(service + "/" + account)
+        if not isinstance(pin, str) or not hmac.compare_digest(identity["base_public_key_hash"], pin):
+            raise ValueError("Enrollment session changes the pinned Operator")
+        session = self._enrollment_session
+        if op == "enrollment_begin":
+            if set(req) != {"op", "service", "account", "pin", "scope"}:
+                raise ValueError("Unknown enrollment-session unlock fields")
+            proposed = EnrollmentSession(service, account, pin, req["scope"])
+            if session is not None and session.live():
+                if (session.service == service and session.account == account and session.pin == pin
+                        and session.scope == proposed.scope):
+                    return session.result()
+                raise ValueError("End the current enrollment session before changing its scope")
+            scope = proposed.scope
+            targets = "\n".join(target["temporary_public_key"] + " / offer " + target["offer_sha256"]
+                + " / selected " + (target["selected_public_key_hash"] or "one native choice from its HD candidates")
+                for target in scope["targets"])
+            question = ("Unlock Syn enrollment for this launcher session?\nOperator: " + pin
+                + "\nNetwork: " + scope["network_id"] + "\nGroup: " + scope["group_id"]
+                + " epoch " + str(scope["group_epoch"]) + "\nNative temporary public keys:\n" + targets
+                + "\nDuration: " + str(scope["duration_seconds"]) + " seconds."
+                + "\nOnly these assignments and this group epoch are authorized. No root export or other scope is allowed.")
+            if self.approve(question) is not True:
+                raise ValueError("Windows enrollment-session unlock was declined")
+            # Start the lifetime after the native decision, without extending an
+            # already active session. The token lives only in this broker.
+            proposed = EnrollmentSession(service, account, pin, scope)
+            if session is not None:
+                session.closed = True
+            self._enrollment_session = proposed
+            return proposed.result()
+        if session is None or not session.matches(req):
+            raise ValueError("Enrollment session is locked, expired or belongs to another owner")
+        if op in {"enrollment_check", "enrollment_end"}:
+            if set(req) != {"op", "service", "account", "pin", "enrollment_token"}:
+                raise ValueError("Unknown enrollment-session lifecycle fields")
+            if op == "enrollment_end":
+                session.closed = True; self._enrollment_session = None
+                return {"profile": "syn.enrollment-session/1", "active": False}
+            return {"profile": "syn.enrollment-session/1", "active": True,
+                    "operator_public_key_hash": pin, "scope": session.scope, "expires_at": session.expires}
+        binding = session.authorize(req, seed, identity)
+        session.consume(binding)
+        # The callback applies only after exact request/scope validation, only
+        # for this serialized native request, and only while its owner is live.
+        original_approval = self.approve
+        self.approve = lambda _question: session.matches(req)
+        self._enrollment_request = True
+        try:
+            return self._request({name: value for name, value in req.items() if name != "enrollment_token"})
+        finally:
+            self._enrollment_request = False
+            self.approve = original_approval
+
+    def _request(self, req):
+        if not isinstance(req, dict) or len(canonical(req)) > MAX_REQUEST:
+            raise ValueError("Malformed or oversized host custody request")
+        op = req.get("op")
         if op == "health":
             return {"profile": "syn.host-custody/1", "ready": True,
-                    "capabilities": ["syn.host-selected-key-seal/1"]}
+                    "capabilities": ["syn.host-selected-key-seal/1", "syn.enrollment-session/1"]}
         service, account = req.get("service"), req.get("account")
         check_account(service, account)
         identity_ref = service+"/"+account
@@ -363,7 +472,7 @@ class Authority:
                 raise ValueError("Unknown Syn signature domain")
             # Context receipts attest an already-authorized local exchange.
             # Enrollment and other trust-changing signatures require the owner.
-            noninteractive = payload.startswith((b"syn.operator-status/1\0", b"syn.operator.pulse.v1\0"))
+            noninteractive = payload.startswith((b"syn.operator-status/1\0", b"syn.operator.pulse.v1\0")) or _is_enrollment_pulse(payload, identity)
             if not noninteractive and not (service == "syn.operator" and _is_context_receipt(payload)):
                 label = payload.split(b"\0", 1)[0].decode("ascii", errors="replace")
                 if not self.approve("Authorize Syn Operator signature for " + label + "?"):
@@ -379,6 +488,7 @@ class Authority:
             if not self.store.is_approved(identity_ref, network, group, epoch):
                 if not self.approve(f"Release Syn group epoch key for {network}/{group} epoch {epoch}?"):
                     raise ValueError("Windows group key approval was declined")
-                self.store.approve_group(identity_ref, network, group, epoch)
+                if not self._enrollment_request:
+                    self.store.approve_group(identity_ref, network, group, epoch)
             return key.hex()
         raise ValueError("Unknown host custody operation")
