@@ -121,7 +121,10 @@ class Session:
         if self.closed:
             return
         self.closed = True
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass  # Still reap/close all owned resources after an observed fence.
         try:
             self.process.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -213,13 +216,29 @@ def main():
                 assert all(os.readlink(proc / ("ns/" + kind)) == os.readlink("/proc/1/ns/" + kind) for kind in ("pid", "mnt", "net", "user"))
                 evidence.append({"node_id": node, "uid": uid, "readiness": verified,
                     "native_base_os_measured": True, "restart_retained_identity": True, "locked_custody_fenced": False})
-            from ci_native_route import qualify
-            transport = qualify(python, root, evidence, sessions, workspace, group)
-            for item, session in zip(evidence, sessions, strict=True):
                 session.command("lock")
                 session.process.wait(timeout=12)
                 assert session.process.returncode == 2 and not (session.root / "identity/agent.sock").exists()
-                item["locked_custody_fenced"] = True
+                evidence[-1]["locked_custody_fenced"] = True
+            # Each lifecycle above proves explicit lock before networking. A
+            # subsequent genuine unlock reuses the retained account/keyring;
+            # transport teardown itself fences both connected native servers.
+            active = []
+            for item, previous in zip(evidence, sessions, strict=True):
+                session = Session(python, previous.root, item["uid"], operator_pin, group, workspace,
+                    existing=True, password=previous.password)
+                stack.callback(session.close)
+                fresh = session.command("serve")
+                assert fresh["status"]["agent"]["status"]["selected_public_key"] == item["readiness"]["status"]["agent"]["status"]["selected_public_key"]
+                assert fresh["status"]["boot_id"] != item["readiness"]["status"]["boot_id"]
+                item["readiness"] = fresh
+                active.append(session)
+            from ci_native_route import qualify
+            transport = qualify(python, root, evidence, active, workspace, group)
+            for item, session in zip(evidence, active, strict=True):
+                session.process.wait(timeout=12)
+                assert session.process.returncode == 2 and not (session.root / "identity/agent.sock").exists()
+                item["transport_loss_fenced"] = True
         destination = Path("artifacts/native-host")
         destination.mkdir(parents=True, exist_ok=True)
         (destination / "acceptance.json").write_bytes(canonical({"profile": "syn.native-host-source-acceptance/1",
