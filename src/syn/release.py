@@ -20,7 +20,7 @@ def runtimeContract() -> RuntimeContract:
             "syn.host-selected-key-seal/1", "syn.lan-enrollment-request/1", "syn.legacy-state-archive/1", ROUTE_TABLE_PROFILE,
             "syn.native-host-local/1", "syn.operator-local-rpc/1", "syn.operator-local/1", "syn.operator-recovery/1",
             "syn.operator-transition-preflight/1",
-            "syn.private-gossipsub-config/1", "syn.private-pubsub/1", "syn.remote-workspace-rpc/1",
+            "syn.private-gossipsub-config/1", "syn.private-pubsub/1", "syn.relay-live-status/1", "syn.remote-workspace-rpc/1",
         ),
         capabilities=(
             "authenticated-agent-ipc", "authenticated-lan-enrollment", "authenticated-native-host-ipc", "authenticated-operator-ipc", "authenticated-private-pubsub", "confidential-selected-key-adoption",

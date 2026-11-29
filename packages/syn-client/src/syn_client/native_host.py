@@ -62,11 +62,13 @@ def verify_status(value, *, challenge, expected_policy, expected_hash, expected_
     return body
 
 
-def native_host_status(*, socket_path, owner_uid, expected_policy, **pins):
+def native_host_status(*, socket_path, owner_uid, expected_policy, challenge=None, **pins):
     selected = policy(expected_policy)
     if selected["owner_uid"] != owner_uid:
         raise SynProtocolError("Native host IPC owner differs from selected policy")
-    challenge = secrets.token_hex(32)
+    challenge = secrets.token_hex(32) if challenge is None else challenge
+    if hex_bytes(challenge, 32, "native host challenge") == bytes(32):
+        raise SynProtocolError("Native host challenge must be fresh and nonzero")
     request = {"profile": CHALLENGE_PROFILE, "challenge": challenge,
         "expected_public_key_hash": pins["expected_hash"], "configuration_sha256": pins["configuration_sha256"],
         "policy_sha256": hashlib.sha256(canonical(selected)).hexdigest()}

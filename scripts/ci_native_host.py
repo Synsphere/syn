@@ -41,6 +41,8 @@ class Session:
     def __init__(self, python, root, uid, operator, group, workspace, *, existing=False, password=None):
         self.root, self.uid = root, uid
         self.master, slave = pty.openpty()
+        os.fchown(slave, uid, uid)
+        os.fchmod(slave, 0o600)
         self.password = password or secrets.token_urlsafe(32)
         self.output, self.terminal, self.answered = bytearray(), bytearray(), set()
         self.closed = False
@@ -133,7 +135,7 @@ def main():
         raise SystemExit("This acceptance owns disposable resources on the ephemeral Linux CI host only")
     python = args.python.absolute()
     assert python.is_file() and python.parent.resolve() == python.parent
-    root = Path("/var/lib/syn-native-host-qualification")
+    root = Path("/var/lib/syn-native-ci")
     root.mkdir(mode=0o755)
     root.chmod(0o755)
     group, workspace = str(uuid4()), str(uuid4())
