@@ -129,6 +129,9 @@ class HostHdOperatorSigner:
             raise SynProtocolError("Pinned Windows operator hash must be 32 bytes")
         if hashlib.sha256(self.public_key).digest() != self.expected_public_hash:
             raise SynProtocolError("Host Operator does not match pinned authority")
+
+    def require_selected_key_sealing(self):
+        """Check enrollment capability without coupling ordinary signing to it."""
         health = self._call("health")
         if (not isinstance(health, dict) or health.get("profile") != "syn.host-custody/1"
                 or health.get("ready") is not True

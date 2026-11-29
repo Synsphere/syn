@@ -68,8 +68,9 @@ def operate(config_path, operation, payload=None, *, approve=approve_selection):
 
 
 def _grant_locked(server, journal, pulse, pledge, request, *, now, approve):
-    from syn.agent.adoption import grant_selected_key
+    from syn.agent.adoption import grant_selected_key, _require_sealing_custody
 
+    _require_sealing_custody(server.signer)
     selected = journal.select(
         server=server, signed_pulse=pulse, signed_offer=pledge,
         signed_candidates=request["candidates"], signed_selection=request["selection"],

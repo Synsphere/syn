@@ -267,6 +267,12 @@ def _seal_node(
     return priv, pub, chain
 
 
+def _require_sealing_custody(signer):
+    check = getattr(signer, "require_selected_key_sealing", None)
+    if callable(check):
+        check()
+
+
 def _new_grant_packet(
     *,
     selection: dict[str, object],
@@ -283,6 +289,7 @@ def _new_grant_packet(
     This is not a socket endpoint; production authorizer wiring must verify the
     canonical durable selected transaction and original signed acceptance.
     """
+    _require_sealing_custody(signer)
     if (
         type(now) is not int
         or not 1 <= now < 2**63
@@ -401,6 +408,7 @@ def seal_selected_key(
     now: int,
 ) -> dict[str, Any]:
     """Operator-only, one-time encrypted key release. No plaintext wire output."""
+    _require_sealing_custody(signer)
     grant, grant_hash = _verify_grant(grant_packet, signer.expected_public_hash, now)
     request, request_hash = _verify_request(request_packet, grant, grant_hash, now)
     authorizer.require_selected(_selection(grant))

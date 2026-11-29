@@ -159,5 +159,6 @@ def test_old_or_malformed_host_capability_fails_before_enrollment(sealed_request
         assert body["op"] == "identity"
         return broker.request(body)
     monkeypatch.setattr(host_custody, "request", request)
+    signer = host_custody.HostHdOperatorSigner(call["service"], call["account"], bytes.fromhex(call["pin"]))
     with pytest.raises(adoption.SynProtocolError, match="Upgrade Windows custody"):
-        host_custody.HostHdOperatorSigner(call["service"], call["account"], bytes.fromhex(call["pin"]))
+        adoption._new_grant_packet(selection={}, signer=signer, authorizer=object(), ledger=object(), now=int(time.time()))
