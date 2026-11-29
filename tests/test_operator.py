@@ -262,7 +262,8 @@ def test_foreign_socket_is_never_removed(installed):
 def test_missing_native_collection_is_a_read_only_refusal(monkeypatch):
     import sys
     calls = []
-    def absent(connection):
+    def absent(connection, *, session=None):
+        assert session is None
         calls.append("read")
         raise OSError("no native collection")
     def forbidden(*args):

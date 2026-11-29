@@ -24,14 +24,17 @@ def test_owned_connection_closes_on_success_and_every_custody_failure(monkeypatc
                                  search_items=lambda _: fail() if fault == "search" else matches,
                                  create_item=lambda *a, **kw: fail() if fault == "operation" else None)
 
-    def create(actual):
+    def create(actual, *, session=None):
         assert actual is connection
         if fault == "collection":
             fail()
+        collection.connection, collection.session = actual, session
         return collection
 
     monkeypatch.setitem(sys.modules, "secretstorage",
                         SimpleNamespace(dbus_init=lambda: connection, Collection=create))
+    monkeypatch.setitem(sys.modules, "secretstorage.util", SimpleNamespace(
+        open_session=lambda actual: SimpleNamespace(encrypted=actual is connection)))
     arguments = ("syn.fixture", "account", "fixture") if action == "set_password" else ("syn.fixture", "account")
     if fault in {"collection", "locked", "duplicates", "search", "operation"}:
         with pytest.raises((OSError, SynProtocolError)):
