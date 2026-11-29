@@ -24,7 +24,7 @@ TOPIC = "syn://type/remote-workspace-rpc-v1"
 PROFILE = "syn.remote-workspace-rpc/1"
 MAX_PACKET = 7168
 MAX_TTL = 30
-MAX_COMPLETED = 64
+MAX_COMPLETED = 256
 
 
 class OutcomeUnknown(SynProtocolError):

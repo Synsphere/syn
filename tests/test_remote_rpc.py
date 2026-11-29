@@ -6,7 +6,7 @@ import time
 import pytest
 
 from syn_client.operator_protocol import SynProtocolError
-from syn_client.remote_rpc import Endpoint, MAX_COMPLETED, OutcomeUnknown, TOPIC
+from syn_client.remote_rpc import Endpoint, OutcomeUnknown, PROFILE, TOPIC
 from test_pubsub import connected, control, fixture  # noqa: F401 - shared crypto fixture
 
 
@@ -146,5 +146,32 @@ def test_handler_refusal_does_not_expose_private_exception(fixture):
             worker.join(3)
 
 
-def test_response_cache_is_bounded():
-    assert MAX_COMPLETED == 64
+def test_response_cache_retains_duplicates_backpressures_and_expires(fixture, monkeypatch):
+    from uuid import uuid4
+    import syn_client.remote_rpc as rpc
+    monkeypatch.setattr(rpc, "MAX_COMPLETED", 1)
+    with connected(fixture) as (nodes, _relay, _captured, _selected):
+        left, right = endpoints(nodes)
+        now = int(time.time())
+        right.clock = lambda: now
+        packet = {"profile": PROFILE, "kind": "request", "id": str(uuid4()), "challenge": "12" * 32,
+            "source": left.node, "source_boot": left.boot, "target": right.node, "target_boot": right.boot,
+            "workspace_id": left.selected["workspace_id"], "session_id": left.selected["session_id"],
+            "issued_at": now, "deadline": now + 15, "method": "workspace.inspect", "params": {}}
+        # Ciphertext/signature acceptance has separate tests above. Isolate the
+        # bounded completion cache after verified-message delivery here.
+        sent, executed = [], []
+        right._send = sent.append
+        right._receive = lambda: [(packet, {})]
+        handler = lambda *_: executed.append(True) or {"state": "observed"}
+        assert right.serve_once(handler) == 1
+        assert right.serve_once(handler) == 1
+        assert len(executed) == 1 and sent[0] == sent[1] and len(right.completed) == 1
+        packet = {**packet, "id": str(uuid4())}
+        with pytest.raises(SynProtocolError, match="backpressured"):
+            right.serve_once(handler)
+        assert len(executed) == 1
+        now += 16
+        packet.update(issued_at=now, deadline=now + 15)
+        assert right.serve_once(handler) == 1
+        assert len(executed) == 2 and len(right.completed) == 1

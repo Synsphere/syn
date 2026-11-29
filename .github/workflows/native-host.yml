@@ -22,7 +22,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-user-session libgmp-dev
       - run: uv sync --locked --dev
       - name: Verify native profile and encrypted RPC fault contracts
-        run: uv run --locked python -m pytest -q tests/test_native_host.py tests/test_remote_rpc.py tests/test_pubsub.py
+        run: uv run --locked python -m pytest -q tests/test_native_host.py tests/test_native_host_files.py tests/test_relay_status.py tests/test_remote_rpc.py tests/test_pubsub.py
       - name: Build native runtime candidates
         run: |
           uv build --wheel --out-dir artifacts/native-host/wheels
