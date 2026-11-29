@@ -38,6 +38,11 @@ class EnrollmentAuthorization:
         """Return only for a mode-0600 controller handoff; never log this bearer."""
         return copy.deepcopy(self._packet)
 
+    def public_status(self):
+        return {"profile": "syn.operator-enrollment-controller/1",
+                "operator_public_key_hash": self._packet["operator_public_key_hash"],
+                "scope": copy.deepcopy(self._scope), "expires_at": self._packet["expires_at"]}
+
     def _fresh(self):
         expiry = self._packet["expires_at"]
         if type(expiry) not in (int, float) or time.time() > expiry:
@@ -103,3 +108,68 @@ class EnrollmentAuthorization:
         if not isinstance(server.signer, HostHdOperatorSigner):
             raise SynProtocolError("Enrollment session has no native Windows custody owner")
         return server.signer._call("enrollment_end", enrollment_token=self._packet["token"])
+
+
+# Only public/encrypted maintenance frames cross this inherited parent pipe.
+# The private bearer remains inside this verified Syn process for its lifetime.
+CONTROLLER_OPERATIONS = frozenset({
+    "agent-reserve", "agent-grant", "agent-recovery-start", "agent-recovery-grant",
+    "agent-seal", "agent-confirm", "agent-group", "agent-group-recover",
+})
+
+
+def _frame(source):
+    from syn_client.operator_protocol import parse
+    raw = source.readline(65538)
+    if not raw:
+        return None
+    if len(raw) > 65537 or not raw.endswith(b"\n"):
+        raise SynProtocolError("Enrollment controller input exceeds its bound")
+    return parse(raw[:-1])
+
+
+def _emit(value, sink):
+    raw = canonical(value)
+    if len(raw) > 65536:
+        raise SynProtocolError("Enrollment controller public output exceeds its bound")
+    sink.write(raw + b"\n"); sink.flush()
+
+
+def _serve(config_path, source, sink):
+    from syn_client.operator_protocol import exact
+    from .adoption_cli import operate
+    first = exact(_frame(source), {"scope"}, "enrollment controller scope")
+    authorization = EnrollmentAuthorization.begin(config_path, first["scope"])
+    try:
+        _emit(authorization.public_status(), sink)
+        for _ in range(64):
+            frame = _frame(source)
+            if frame is None:
+                return
+            request = exact(frame, {"operation", "payload"}, "enrollment controller operation")
+            if request["operation"] not in CONTROLLER_OPERATIONS:
+                raise SynProtocolError("Operation is outside the enrollment controller")
+            value = operate(config_path, request["operation"], request["payload"], authorization=authorization)
+            _emit(value, sink)
+        # Reaching the bound ends the session; no operation is retried.
+    finally:
+        authorization.close(config_path)
+
+
+def main():
+    import argparse
+    import sys
+    from pathlib import Path
+    parser = argparse.ArgumentParser(description="One scoped native Syn enrollment controller; public/encrypted pipe only")
+    parser.add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        _serve(args.config, sys.stdin.buffer, sys.stdout.buffer)
+        return 0
+    except Exception:
+        print("Syn enrollment controller refused; reconcile retained custody and state", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -46,8 +46,18 @@ receiver discovery is unattended only when its canonical object, pinned issuer,
 inner signature, type and short validity window verify. It does not reserve
 candidates or authorize any assignment.
 
+For a process boundary, the installed
+`python -I -B -m syn.operator.enrollment_session --config <operator.json>`
+controller accepts one `{"scope": ...}` line and then at most 64
+`{"operation": ..., "payload": ...}` lines on its inherited parent pipe.
+It emits bounded public/encrypted replies. The native session bearer stays in
+Syn's memory and never crosses this pipe. EOF closes the authorization; unknown
+operations, oversized frames and native refusals end the owned process without
+replay. Its `syn.operator-enrollment-controller/1` profile must be required by
+the consumer's signed release policy before launch.
+
 Construct the exact scope from independently retained native configuration and
-verified pledge data, then use the installed API:
+verified pledge data. An in-process consumer can use the installed API:
 
 ```python
 from syn.operator.adoption_cli import operate
