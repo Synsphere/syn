@@ -31,7 +31,7 @@ def stop(process):
             process.wait(5)
 
 
-def qualify(python, root, nodes, sessions, workspace, group, *, request_handler=None, exercise=None, poll_interval=0.02):
+def qualify(python, root, nodes, sessions, workspace, group, *, transport_exercise=None):
     assert os.getuid() == 0 and os.environ.get("GITHUB_ACTIONS") == "true"
     folder = root / "transport"
     folder.mkdir(mode=0o700)
@@ -85,15 +85,16 @@ def qualify(python, root, nodes, sessions, workspace, group, *, request_handler=
                     time.sleep(0.1)
             else:
                 raise AssertionError("Actual native fixture relay did not qualify its live transport")
-        endpoints, pins = [], []
+        endpoints, pins, carriers = [], [], []
         boots = {node_hashes[i]: nodes[i]["readiness"]["status"]["boot_id"] for i in range(2)}
         for index, agent in enumerate(agent_statuses):
             options = dict(socket_path=sessions[index].root / "identity/agent.sock", owner_uid=nodes[index]["uid"],
                 expected_node=node_hashes[index], configuration_sha256=agent["configuration_sha256"],
                 selected_scope=selected, expected_boot=boots[node_hashes[index]])
+            carriers.append({**options, "socket_path": str(options["socket_path"])})
             carrier = NativeCarrier(**options)
             carrier.exchange("status")
-            endpoints.append(Endpoint(carrier, peer_boots=boots, poll_interval=poll_interval))
+            endpoints.append(Endpoint(carrier, peer_boots=boots))
             pins.append(dict(socket_path=options["socket_path"], owner_uid=options["owner_uid"],
                 expected_policy=nodes[index]["readiness"]["status"]["policy"], expected_hash=node_hashes[index],
                 expected_operator=operator, expected_version=agent["runtime"]["runtime_version"],
@@ -107,15 +108,13 @@ def qualify(python, root, nodes, sessions, workspace, group, *, request_handler=
             if method == "host.qualify":
                 assert set(params) == {"challenge"}
                 return {"nativeStatus": native_host_status(challenge=params["challenge"], **pins[1])}
-            if request_handler is None:
-                raise AssertionError("No additional native fixture operation is installed")
-            return request_handler(method, params, receipt)
+            raise AssertionError("No additional native fixture operation is installed")
 
         def serve():
             try:
                 while not stopped.is_set():
                     endpoints[1].serve_once(handler)
-                    stopped.wait(poll_interval)
+                    stopped.wait(0.02)
             except Exception as error:
                 errors.append(type(error).__name__)
 
@@ -132,10 +131,18 @@ def qualify(python, root, nodes, sessions, workspace, group, *, request_handler=
             assert reply.native_receipt["envelope"]["header"]["node"] == node_hashes[1]
             result = {"fixture": "native_keystores_two_accounts_one_ci_kernel_loopback", "physical_two_host_acceptance": False,
                 "routes": proofs, "fresh_native_reply": reply.result["nativeStatus"], "rpc_reply": reply.packet}
-            if exercise is not None:
-                result["application"] = exercise(endpoints, {"nodes": nodes, "node_hashes": node_hashes, "scope": selected})
-            return result
         finally:
             stopped.set()
             worker.join(5)
             assert not worker.is_alive() and not errors, errors
+        # Hand off only public pins after the qualification consumer retires.
+        # Relays and genuinely enrolled sessions remain alive in this stack;
+        # a composed fixture may become the single RPC consumer for each node.
+        if transport_exercise is not None:
+            result["application"] = transport_exercise({
+                "profile": "syn.native-route-fixture/1", "workspace_id": workspace,
+                "node_ids": [node["node_id"] for node in nodes], "node_hashes": node_hashes,
+                "carriers": carriers, "peer_boots": boots, "scope": selected,
+                "physical_two_host_acceptance": False,
+            })
+        return result

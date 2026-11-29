@@ -135,7 +135,7 @@ class Session:
         os.close(self.master)
 
 
-def main(*, workspace_id=None, node_ids=None, request_handler=None, exercise=None):
+def main(*, workspace_id=None, node_ids=None, transport_exercise=None):
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", type=Path, required=True)
@@ -243,8 +243,7 @@ def main(*, workspace_id=None, node_ids=None, request_handler=None, exercise=Non
                 active.append(session)
             from ci_native_route import qualify
             transport = qualify(python, root, evidence, active, workspace, group,
-                request_handler=request_handler, exercise=exercise,
-                poll_interval=0.001 if exercise is not None else 0.02)
+                transport_exercise=transport_exercise)
             for item, session in zip(evidence, active, strict=True):
                 session.process.wait(timeout=12)
                 assert session.process.returncode == 2 and not (session.root / "identity/agent.sock").exists()
