@@ -1,7 +1,6 @@
 """Public verification of a live, root-owned GossipSub transport observation."""
 from __future__ import annotations
 
-import hashlib
 import os
 import secrets
 import socket

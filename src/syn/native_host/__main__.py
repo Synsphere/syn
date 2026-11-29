@@ -86,9 +86,15 @@ def main(argv=None):
             with _agent_key_lock(args.state_dir, args.keyring_service, args.keyring_account + ".session"):
                 _run_locked(args, observed, server_type=NativeHostServer, serve_module="syn.native_host",
                     status_reader=partial(native_host_status, expected_policy=selected),
-                    session_profile="syn.native-host-session/1")
+                    session_profile="syn.native-host-session/1",
+                    child_stderr=sys.stderr if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("SYN_NATIVE_TEST_DIAGNOSTICS") == "1" else -3)
         return 0
-    except Exception:
+    except Exception as error:
+        if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("SYN_NATIVE_TEST_DIAGNOSTICS") == "1":
+            import json
+            import traceback
+            print(json.dumps({"profile": "syn.native-host-fixture-diagnostic/1", "error_class": type(error).__name__,
+                "frames": [frame.name for frame in traceback.extract_tb(error.__traceback__)]}), file=sys.stderr)
         print("Syn native host refused; reconcile explicit base-OS policy, retained assignment and private custody", file=sys.stderr)
         return 2
 

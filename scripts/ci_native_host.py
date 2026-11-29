@@ -47,6 +47,7 @@ class Session:
         self.output, self.terminal, self.answered = bytearray(), bytearray(), set()
         self.closed = False
         environment = {"PATH": "/usr/bin:/bin", "HOME": str(root / "home"), "LANG": "C.UTF-8",
+                       "GITHUB_ACTIONS": "true", "SYN_NATIVE_TEST_DIAGNOSTICS": "1",
                        "XDG_RUNTIME_DIR": str(root / ("runtime-" + secrets.token_hex(4))),
                        "XDG_DATA_HOME": str(root / "home/.local/share")}
         runtime = Path(environment["XDG_RUNTIME_DIR"])
@@ -103,6 +104,11 @@ class Session:
                     assert len(self.output) <= 65537
             if self.process.poll() is not None:
                 # No terminal/password/argv capture enters CI diagnostics.
+                diagnostic = self.process.stderr.read(4096)
+                assert self.password.encode() not in diagnostic
+                for line in diagnostic.splitlines():
+                    if line.startswith(b'{"profile": "syn.native-host-fixture-diagnostic/1"'):
+                        print(line.decode("ascii"), flush=True)
                 raise AssertionError("Native fixture exited before its bounded public response")
         raise AssertionError("Native fixture public response deadline exceeded")
 

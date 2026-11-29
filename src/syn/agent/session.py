@@ -112,7 +112,7 @@ def require_scope():
 
 
 def _run_locked(args, observed, *, server_type=service.AgentServer, serve_module="syn.agent",
-                status_reader=agent_status, session_profile="syn.agent-session/1"):
+                status_reader=agent_status, session_profile="syn.agent-session/1", child_stderr=subprocess.DEVNULL):
     directory = args.state_dir
     daemon, child = None, None
     try:
@@ -204,7 +204,7 @@ def _run_locked(args, observed, *, server_type=service.AgentServer, serve_module
                         raise SynProtocolError("Current group epoch differs from selected deployment policy")
                     _stop(child)
                     child = subprocess.Popen([sys.executable, "-I", "-B", "-m", serve_module, "serve", "--config", str(config_path)],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=child_stderr)
                     deadline = time.monotonic() + 10
                     while True:
                         if child.poll() is not None:
