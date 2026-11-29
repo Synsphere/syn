@@ -13,6 +13,7 @@ import threading
 from uuid import UUID
 
 from syn.agent.service import AgentServer
+from syn.operator.custody import credential_transport
 from syn_client.agent import CHALLENGE_PROFILE as AGENT_CHALLENGE
 from syn_client.native_host import CHALLENGE_PROFILE, STATUS_DOMAIN, STATUS_PROFILE, observed_scope, policy
 from syn_client.operator_protocol import SynProtocolError, canonical, exact, parse
@@ -127,6 +128,7 @@ class NativeHostServer(AgentServer):
             "expected_public_key_hash": self.expected_hash, "configuration_sha256": self.config_sha,
             "policy_sha256": hashlib.sha256(canonical(self.native_policy)).hexdigest()}
 
+    @credential_transport()
     def status(self, request):
         if request.get("profile") != CHALLENGE_PROFILE:
             # Pub-sub health and existing public identity verification retain

@@ -13,7 +13,7 @@ import signal
 import threading
 import time
 
-from syn.operator.custody import _agent_key_lock, backend_profile, private_read
+from syn.operator.custody import _agent_key_lock, backend_profile, credential_transport, private_read
 from syn.operator.hd_keys import _pycardano
 from syn.operator.service import OperatorServer
 from syn.operator.state import OperatorState, write_new
@@ -63,6 +63,7 @@ class AgentSigner:
         self.expected_hash = expected_hash
         hex_bytes(expected_hash, 32, "assigned identity")
 
+    @credential_transport()
     def _values(self):
         config = self.config
         device_id(config)  # refuses cloned directory, owner or different host
@@ -145,6 +146,7 @@ class AgentServer(OperatorServer):
         # Root may independently qualify another restricted native account.
         return uid in {0, os.getuid()}
 
+    @credential_transport()
     def status(self, request):
         if self.pubsub.fault.is_set():
             raise SynProtocolError("Private Syn transport failed; the Agent is fenced")

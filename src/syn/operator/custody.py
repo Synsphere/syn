@@ -12,8 +12,9 @@ from pathlib import Path
 import re
 import stat
 import sys
+import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 from syn_client.operator_protocol import SynProtocolError
 
@@ -94,21 +95,60 @@ def _native_backend() -> object:
         raise SynProtocolError("Native OS keystore is unavailable or locked") from exc
 
 
+_credential_transport = threading.local()
+
+
+@contextmanager
+def credential_transport():
+    """One thread/request owns its D-Bus connection and encrypted session.
+
+    This retains no credential values, items, collection state or authority
+    result. Each read still searches and checks the actual native collection
+    and entry. Nested helpers share transport only until the outer call exits.
+    """
+    current = getattr(_credential_transport, "current", None)
+    if current is not None:
+        if current["pid"] != os.getpid():
+            raise SynProtocolError("Native credential transport cannot survive a fork")
+        yield
+        return
+    current = {"pid": os.getpid(), "connection": None, "session": None}
+    _credential_transport.current = current
+    try:
+        yield
+    finally:
+        del _credential_transport.current
+        if current["connection"] is not None:
+            current["connection"].close()
+
+
 class _NoninteractiveSecretService:
     """Native API without keyring's implicit unlock/create-collection prompts."""
     @staticmethod
     @contextmanager
     def _collection():
         import secretstorage
-        # SecretStorage connections own a socket and selector; neither is
-        # automatically closed. Bound their lifetime even when custody fails.
-        with closing(secretstorage.dbus_init()) as connection:
-            # get_default_collection() CREATES a missing collection and prompts.
-            # Collection() is read-only and raises when no default exists.
-            collection = secretstorage.Collection(connection)
+        with credential_transport():
+            current = _credential_transport.current
+            if current["connection"] is None:
+                current["connection"] = secretstorage.dbus_init()
+            # Collection() never creates/unlocks a store. Construct and check
+            # it afresh even inside a shared transport scope.
+            collection = secretstorage.Collection(current["connection"], session=current["session"])
             if collection.is_locked():
                 raise SynProtocolError("Native Secret Service collection is locked")
             yield collection
+
+    @staticmethod
+    def _session(collection):
+        from secretstorage.util import open_session
+        current = _credential_transport.current
+        if current["session"] is None:
+            session = open_session(collection.connection)
+            if not session.encrypted:
+                raise SynProtocolError("Native Secret Service requires an encrypted session")
+            current["session"] = session
+        collection.session = current["session"]
 
     def get_password(self, service: str, account: str) -> str | None:
         with self._collection() as collection:
@@ -119,6 +159,8 @@ class _NoninteractiveSecretService:
                 return None
             if matches[0].is_locked():
                 raise SynProtocolError("Native credential entry is locked")
+            self._session(collection)
+            matches[0].session = collection.session
             return matches[0].get_secret().decode("utf-8")
 
     def set_password(self, service: str, account: str, value: str) -> None:
@@ -126,6 +168,7 @@ class _NoninteractiveSecretService:
             matches = list(collection.search_items({"service": service, "username": account}))
             if len(matches) > 1:
                 raise SynProtocolError("Native credential account has ambiguous duplicate entries")
+            self._session(collection)
             collection.create_item("Syn operator " + service + "/" + account,
                                    {"service": service, "username": account}, value.encode("utf-8"),
                                    replace=True, content_type="text/plain; charset=utf-8")

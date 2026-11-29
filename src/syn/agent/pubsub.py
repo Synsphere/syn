@@ -22,6 +22,7 @@ from syn_client.operator_protocol import SynProtocolError, canonical, exact, hex
 from syn_client.pubsub import (HELLO_DOMAIN, MAX_PAYLOAD, MAX_QUEUE, MESSAGE_DOMAIN, REPLY_DOMAIN,
                                RELAY_BINDING_DOMAIN, relay_peer_id, relay_proof_body,
                                scope, verify_hello, verify_message, verify_relay_proof)
+from syn.operator.custody import credential_transport
 from .group import load_group, load_group_custody
 
 KEY_DOMAIN = b"syn.private-pubsub.sender-key.hkdf-sha256/1\0"
@@ -95,6 +96,7 @@ class NativePubSub:
                     self.connection.close()
                 raise
 
+    @credential_transport()
     def _key(self, header):
         # Recheck actual native custody on each operation. No key material is
         # returned over IPC or made available to the public-only client/relay.
@@ -226,6 +228,7 @@ class NativePubSub:
                 self.fault.set()
                 raise
 
+    @credential_transport()
     def control(self, request):
         request = exact(request, {"profile", "challenge", "expected_public_key_hash", "configuration_sha256", "operation", "payload"}, "pub-sub request")
         if (request["profile"] != "syn.private-pubsub-request/1"
