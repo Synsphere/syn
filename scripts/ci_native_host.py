@@ -32,6 +32,8 @@ from syn.operator.custody import _agent_key_lock
 from syn.operator.service import OperatorServer, initialize
 from syn_client.native_host import native_host_status
 from syn_client.operator_protocol import canonical
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_operator_native import native_fixture
 
 
@@ -129,7 +131,8 @@ def main():
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform != "linux" or os.getuid() != 0:
         raise SystemExit("This acceptance owns disposable resources on the ephemeral Linux CI host only")
-    python = args.python.resolve(strict=True)
+    python = args.python.absolute()
+    assert python.is_file() and python.parent.resolve() == python.parent
     root = Path("/var/lib/syn-native-host-qualification")
     root.mkdir(mode=0o755)
     root.chmod(0o755)
