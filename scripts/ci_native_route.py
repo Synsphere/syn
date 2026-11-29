@@ -142,6 +142,7 @@ def qualify(python, root, nodes, sessions, workspace, group, *, transport_exerci
             result["application"] = transport_exercise({
                 "profile": "syn.native-route-fixture/1", "workspace_id": workspace,
                 "node_ids": [node["node_id"] for node in nodes], "node_hashes": node_hashes,
+                "node_pids": [node["readiness"]["status"]["pid"] for node in nodes],
                 "carriers": carriers, "peer_boots": boots, "scope": selected,
                 "physical_two_host_acceptance": False,
             })
