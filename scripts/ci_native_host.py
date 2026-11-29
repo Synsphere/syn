@@ -145,7 +145,7 @@ def main():
     root.mkdir(mode=0o755)
     root.chmod(0o755)
     group, workspace = str(uuid4()), str(uuid4())
-    accounts, evidence = [], []
+    accounts, evidence, sessions = [], [], []
     try:
         with ExitStack() as stack:
             custody = root / "custody"
@@ -177,6 +177,7 @@ def main():
                 os.chown(state, uid, uid)
                 write_scope(state / "agent.json")
                 session = Session(python, base, uid, operator_pin, group, workspace)
+                sessions.append(session)
                 stack.callback(session.close)
                 assert session.initial["profile"] == "syn.native-host-session/1"
                 assert session.answered == {0, 1}
@@ -210,16 +211,20 @@ def main():
                 status = dict(row.split(":", 1) for row in (proc / "status").read_text().splitlines())
                 assert list(map(int, status["Uid"].split())) == [uid] * 4
                 assert all(os.readlink(proc / ("ns/" + kind)) == os.readlink("/proc/1/ns/" + kind) for kind in ("pid", "mnt", "net", "user"))
+                evidence.append({"node_id": node, "uid": uid, "readiness": verified,
+                    "native_base_os_measured": True, "restart_retained_identity": True, "locked_custody_fenced": False})
+            from ci_native_route import qualify
+            transport = qualify(python, root, evidence, sessions, workspace, group)
+            for item, session in zip(evidence, sessions, strict=True):
                 session.command("lock")
                 session.process.wait(timeout=12)
-                assert session.process.returncode == 2 and not (state / "agent.sock").exists()
-                evidence.append({"node_id": node, "uid": uid, "readiness": verified,
-                    "native_base_os_measured": True, "restart_retained_identity": True, "locked_custody_fenced": True})
+                assert session.process.returncode == 2 and not (session.root / "identity/agent.sock").exists()
+                item["locked_custody_fenced"] = True
         destination = Path("artifacts/native-host")
         destination.mkdir(parents=True, exist_ok=True)
         (destination / "acceptance.json").write_bytes(canonical({"profile": "syn.native-host-source-acceptance/1",
             "result": "passed", "fixture": "two_native_accounts_one_ephemeral_ci_host", "physical_two_host_acceptance": False,
-            "hardware_attested": False, "nodes": evidence}))
+            "hardware_attested": False, "nodes": evidence, "transport": transport}))
     finally:
         for name, uid, base in reversed(accounts):
             assert base.parent == root
