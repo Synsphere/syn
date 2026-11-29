@@ -199,7 +199,7 @@ def choose(config, directory, signed_candidates):
         return packet
 
 
-def prepare(config, directory, grant, *, now):
+def _require_grant_choice(config, grant, *, now):
     body, _ = _verify_grant(grant, bytes.fromhex(config["expected_operator"]), now)
     backend = _native_backend()
     value = backend.get_password(config["keyring_service"], config["keyring_account"] + ".agent.choice.v1")
@@ -213,5 +213,17 @@ def prepare(config, directory, grant, *, now):
             or body["selected_public_key_hash"][:6] != choice["chosen_short_public_key_hash"]
             or body["temporary_public_key"] != temporary_signer(config).public_key.hex()):
         raise SynProtocolError("Operator grant changes the Agent's independently retained selection")
+
+
+def prepare(config, directory, grant, *, now):
+    _require_grant_choice(config, grant, now=now)
     return prepare_agent_request(grant_packet=grant, service=config["keyring_service"], account=config["keyring_account"],
                                  lock_dir=directory, expected_master_hash=bytes.fromhex(config["expected_operator"]), now=now)
+
+
+def prepare_recovery(config, directory, packet, *, now):
+    from .adoption_recovery import prepare_request
+    exact(packet, {"grant", "recovery"}, "explicit handoff recovery")
+    _require_grant_choice(config, packet["grant"], now=now)
+    return prepare_request(packet=packet, service=config["keyring_service"], account=config["keyring_account"],
+        lock_dir=directory, expected_master_hash=bytes.fromhex(config["expected_operator"]), now=now)

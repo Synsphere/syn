@@ -43,7 +43,7 @@ SEAL_DOMAIN = b"syn.agent.inheritance.seal.v1\x00"
 KDF_DOMAIN = b"syn.agent.inheritance.aes256gcm.v1\x00"
 MAX_LIFETIME = 300
 ADOPTED_SLOTS = ("xprivate", "public", "chain", "manifest")
-TRANSFER_SLOTS = ("transfer_private", "request_digest")
+TRANSFER_SLOTS = ("transfer_private", "request_digest", "recovery")
 
 
 class SelectionAuthorizer(Protocol):
@@ -267,7 +267,7 @@ def _seal_node(
     return priv, pub, chain
 
 
-def grant_selected_key(
+def _new_grant_packet(
     *,
     selection: dict[str, object],
     authorizer: SelectionAuthorizer,
@@ -275,8 +275,10 @@ def grant_selected_key(
     ledger: SynHandoffLedger,
     now: int,
     lifetime: int = 240,
-) -> dict[str, Any]:
-    """Mint a one-use operator grant ONLY after independently checking selected.
+) -> tuple[dict[str, Any], bytes]:
+    """Build a grant for a caller that durably reserves it before returning.
+
+    Mint a one-use operator grant ONLY after independently checking selected.
 
     This is not a socket endpoint; production authorizer wiring must verify the
     canonical durable selected transaction and original signed acceptance.
@@ -337,7 +339,14 @@ def grant_selected_key(
         "signature": signature.hex(),
     }
     _, grant_hash = _verify_grant(packet, ledger.master_hash, now)
-    ledger.reserve_grant(offer=str(body["offer_sha256"]), grant_hash=grant_hash.hex())
+    return packet, grant_hash
+
+
+def grant_selected_key(*, selection, authorizer, signer, ledger, now, lifetime=240):
+    """Mint one grant only after an anchored selection and one-use reservation."""
+    packet, digest = _new_grant_packet(selection=selection, authorizer=authorizer,
+        signer=signer, ledger=ledger, now=now, lifetime=lifetime)
+    ledger.reserve_grant(offer=str(packet["grant"]["offer_sha256"]), grant_hash=digest.hex())
     return packet
 
 
@@ -401,6 +410,24 @@ def seal_selected_key(
     ledger.reserve_seal(
         offer=grant["offer_sha256"], grant_hash=grant_hash.hex(), request_hash=request_hash.hex()
     )
+    delegated = getattr(signer, "seal_selected_key", None)
+    if callable(delegated):
+        envelope = delegated(grant_packet, request_packet)
+        packet = exact(envelope, {"header", "ciphertext", "operator_signature"}, "host sealed handoff")
+        header = exact(packet["header"], {"schema_version", "type_ref", "grant_sha256", "request_sha256",
+            "operator_transfer_public_key", "salt", "nonce", "expires_at"}, "host sealed header")
+        if (type(header["schema_version"]) is not int or header["schema_version"] != 1
+                or header["type_ref"] != SEALED_TYPE or header["grant_sha256"] != grant_hash.hex()
+                or header["request_sha256"] != request_hash.hex() or header["expires_at"] != grant["expires_at"]):
+            raise SynProtocolError("Host envelope differs from the approved handoff")
+        hex_bytes(header["operator_transfer_public_key"], 32, "host transfer key")
+        hex_bytes(header["salt"], 32, "host envelope salt")
+        hex_bytes(header["nonce"], 12, "host envelope nonce")
+        if not isinstance(packet["ciphertext"], str) or not 0 < len(packet["ciphertext"]) <= 2048 or len(packet["ciphertext"]) % 2:
+            raise SynProtocolError("Host envelope ciphertext exceeds its bound")
+        ciphertext = hex_bytes(packet["ciphertext"], len(packet["ciphertext"]) // 2, "host ciphertext")
+        _verify(signer.public_key, hex_bytes(packet["operator_signature"], 64, "host seal signature"), SEAL_DOMAIN + canonical(header) + ciphertext)
+        return packet
     priv, pub, chain = _seal_node(signer, grant["inheritance"], grant["independence"])
     if _sha(pub) != bytes.fromhex(grant["selected_public_key_hash"]):
         raise SynProtocolError("SYN selected private key does not match approved public identity")

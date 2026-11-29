@@ -42,6 +42,12 @@ def operate(config_path, operation, payload=None, *, approve=approve_selection):
             request = exact(payload, {"offer", "candidates", "selection"}, "selected enrollment")
             signed_pulse, pledge = open_offer(server, request["offer"], now=now)
             return _grant_locked(server, journal, signed_pulse, pledge, request, now=now, approve=approve)
+        if operation in {"agent-recovery-start", "agent-recovery-grant"}:
+            from syn.agent.adoption_recovery import start_recovery, reissue_grant
+            request = exact(payload, {"offer_sha256"}, "existing handoff recovery")
+            action = start_recovery if operation == "agent-recovery-start" else reissue_grant
+            approval = approve_recovery if operation == "agent-recovery-start" else approve
+            return action(server, journal, request["offer_sha256"], now=now, approve=approval)
         if operation == "agent-seal":
             request = exact(payload, {"grant", "request"}, "selected key transfer")
             return seal_selected_key(grant_packet=request["grant"], request_packet=request["request"], signer=server.signer,
@@ -72,6 +78,18 @@ def _grant_locked(server, journal, pulse, pledge, request, *, now, approve):
     return grant_selected_key(
         selection=selected, authorizer=journal, signer=server.signer, ledger=journal, now=now
     )
+
+
+def approve_recovery(selected):
+    from .unlock import _private_terminal
+    with _private_terminal() as terminal:
+        terminal.write("Recover an interrupted handoff for the SAME selected Agent key.\n")
+        terminal.write("Existing keys and original one-use fences will be retained.\n")
+        terminal.write("Selected public-key hash: " + selected["selected_public_key_hash"] + "\n")
+        phrase = "RECOVER " + selected["offer_sha256"][:12]
+        terminal.write("Type " + phrase + " to start a 301-second expiry quarantine: ")
+        terminal.flush()
+        return terminal.readline(128).strip() == phrase
 
 
 def approve_group(decision):

@@ -161,6 +161,8 @@ def _run_locked(args, observed):
                     value = enrollment.choose(config, directory, payload)
                 elif op == "prepare":
                     value = enrollment.prepare(config, directory, payload, now=int(time.time()))
+                elif op == "recover":
+                    value = enrollment.prepare_recovery(config, directory, payload, now=int(time.time()))
                 elif op == "adopt":
                     exact(payload, {"grant", "request", "envelope"}, "encrypted key handoff")
                     value = adoption.adopt_selected_key(grant_packet=payload["grant"], request_packet=payload["request"],

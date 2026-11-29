@@ -38,6 +38,9 @@ SIGN_DOMAINS = (
     b"syn.lan-enrollment-advertisement.v1\0",
     b"syn.agent.independence.v2\0",
     b"syn.agent.inheritance.grant.v1\0",
+    b"syn.agent.inheritance.seal.v1\0",
+    b"syn.agent.inheritance.recovery.v1\0",
+    b"syn.operator.agent-adoption.v1\0",
     b"syn.lan-transport-receipt.v1\0",
     b"syn.lan-transport-proof.v1\0",
     b"syn.local-rpc-receipt/1\0",
@@ -68,6 +71,7 @@ def root_slot(slot):
             (re.search(r"\.operator\.(?:" + "|".join(ROOT_SUFFIXES) + r")\.v1$", slot) is not None
              or slot.endswith(DAG_ANCHOR_SUFFIX)
              or slot.endswith(PEER_APPROVAL_SUFFIX)
+             or slot.endswith(".operator.selected-key-seals.v1")
              or re.search(r"\.operator\.witness-[0-9a-f]{64}\.v1$", slot) is not None))
 
 
@@ -201,7 +205,8 @@ class Authority:
             raise ValueError("Malformed or oversized host custody request")
         op = req.get("op")
         if op == "health":
-            return {"profile": "syn.host-custody/1", "ready": True}
+            return {"profile": "syn.host-custody/1", "ready": True,
+                    "capabilities": ["syn.host-selected-key-seal/1"]}
         service, account = req.get("service"), req.get("account")
         check_account(service, account)
         identity_ref = service+"/"+account
@@ -231,6 +236,11 @@ class Authority:
         pin = req.get("pin")
         if not isinstance(pin, str) or not hmac.compare_digest(identity["base_public_key_hash"], pin):
             raise ValueError("Operator identity does not match the pinned hash")
+        if op == "seal_selected_key":
+            if set(req) != {"op", "service", "account", "pin", "grant", "request"}:
+                raise ValueError("Unknown selected-key custody request fields")
+            from .selected_key import seal
+            return seal(self, service, account, seed, identity, req["grant"], req["request"])
         if op == "dag_anchor":
             # The generic get/set RPCs cannot read or rewrite this monotonic
             # host-only anchor. The broker is single-threaded under a vault lock.

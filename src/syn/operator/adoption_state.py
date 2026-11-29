@@ -45,7 +45,7 @@ class EnrollmentJournal(OperatorState):
         for event in body["events"]:
             exact(event, {"kind", "offer", "body"}, "adoption event")
             hex_bytes(event["offer"], 32, "pledge digest")
-            if event["kind"] not in {"selected", "granted", "sealed", "receipt", "confirmed", "groupsealed", "grouprolled"}:
+            if event["kind"] not in {"selected", "granted", "sealed", "receipt", "confirmed", "groupsealed", "grouprolled", "recoverywait", "reissued"}:
                 raise SynProtocolError("Unknown adoption transition")
 
     def commit(self, body):
@@ -127,10 +127,33 @@ class EnrollmentJournal(OperatorState):
             raise SynProtocolError("Pledge has no available one-use grant")
         self._append("granted", offer, {"grant": grant_hash})
 
+    def active_grant(self, offer):
+        original = self._events(offer, "granted")
+        if len(original) != 1:
+            raise SynProtocolError("Pledge has no unique original grant")
+        current = original[0]["body"]["grant"]
+        for event in self._events(offer, "reissued"):
+            body = event["body"]
+            if body["previous_grant"] != current or body["grant"] == current:
+                raise SynProtocolError("Recovery grant history forks or repeats")
+            current = body["grant"]
+        return current
+
+    def active_seal(self, offer):
+        current = self.active_grant(offer)
+        if any(event["body"]["grant_sha256"] == current
+               for event in self._events(offer, "recoverywait")):
+            raise SynProtocolError("Original handoff is fenced for explicit recovery")
+        seals = [event for event in self._events(offer, "sealed") if event["body"]["grant"] == current]
+        if len(seals) != 1:
+            raise SynProtocolError("Grant is absent, different or already sealed")
+        return seals[0]
+
     def reserve_seal(self, *, offer, grant_hash, request_hash):
         hex_bytes(request_hash, 32, "request digest")
-        granted = self._events(offer, "granted")
-        if len(granted) != 1 or granted[0]["body"]["grant"] != grant_hash or self._events(offer, "sealed"):
+        if (self.active_grant(offer) != grant_hash
+                or any(event["body"]["grant"] == grant_hash for event in self._events(offer, "sealed"))
+                or any(event["body"]["grant_sha256"] == grant_hash for event in self._events(offer, "recoverywait"))):
             raise SynProtocolError("Grant is absent, different or already sealed")
         self._append("sealed", offer, {"grant": grant_hash, "request": request_hash})
 
@@ -141,15 +164,16 @@ class EnrollmentJournal(OperatorState):
     def publish(self, receipt, *, now):
         verify_adoption(receipt, expected_master_hash=self.master_hash, now=now)
         offer = receipt["receipt"]["offer_sha256"]
-        if len(self._events(offer, "sealed")) != 1 or self._events(offer, "receipt"):
+        self.active_seal(offer)
+        if self._events(offer, "receipt"):
             raise SynProtocolError("Receipt is absent from its one-use sealed handoff")
         self._append("receipt", offer, receipt)
 
     def confirm(self, *, offer, grant_hash, receipt_hash):
-        sealed = self._events(offer, "sealed")
+        sealed = self.active_seal(offer)
         record = self.inspect(bytes.fromhex(offer))
         body = {"grant": grant_hash, "receipt": receipt_hash}
-        if (len(sealed) != 1 or sealed[0]["body"]["grant"] != grant_hash or record is None
+        if (sealed["body"]["grant"] != grant_hash or record is None
                 or hashlib.sha256(canonical(record)).hexdigest() != receipt_hash):
             raise SynProtocolError("Confirmation differs from retained sealed handoff")
         prior = self._events(offer, "confirmed")

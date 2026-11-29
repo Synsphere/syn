@@ -21,7 +21,7 @@ from syn_client.operator_protocol import SynProtocolError
 CONNECT_TIMEOUT_SECONDS = 300
 RESPONSE_TIMEOUT_SECONDS = 30
 APPROVAL_TIMEOUT_SECONDS = 300
-_APPROVAL_OPERATIONS = {"create", "group_key", "dag_anchor", "peer_record", "sign"}
+_APPROVAL_OPERATIONS = {"create", "group_key", "dag_anchor", "peer_record", "sign", "seal_selected_key"}
 _BRIDGE_FAILURES = {
     "input-invalid": "request validation failed before submission",
     "connect-timeout": "the serialized Windows broker remained busy or unavailable before submission",
@@ -129,6 +129,12 @@ class HostHdOperatorSigner:
             raise SynProtocolError("Pinned Windows operator hash must be 32 bytes")
         if hashlib.sha256(self.public_key).digest() != self.expected_public_hash:
             raise SynProtocolError("Host Operator does not match pinned authority")
+        health = self._call("health")
+        if (not isinstance(health, dict) or health.get("profile") != "syn.host-custody/1"
+                or health.get("ready") is not True
+                or type(health.get("capabilities")) is not list
+                or "syn.host-selected-key-seal/1" not in health["capabilities"]):
+            raise SynProtocolError("Upgrade Windows custody before enrollment: selected-key sealing is unavailable")
 
     def _call(self, operation, **arguments):
         return request({"op": operation, "service": self.service, "account": self.account,
@@ -194,6 +200,10 @@ class HostHdOperatorSigner:
         if not isinstance(value, str) or re.fullmatch("[0-9a-f]{64}", value) is None:
             raise SynProtocolError("Invalid host device commitment")
         return value
+
+    def seal_selected_key(self, grant_packet, request_packet):
+        """Return only a receiver-bound envelope; selected private keys stay on Windows."""
+        return self._call("seal_selected_key", grant=grant_packet, request=request_packet)
 
     def derive_group_key(self, network_id: str, group_id: str, epoch: int) -> bytes:
         # The host must explicitly approve first use of an epoch before
