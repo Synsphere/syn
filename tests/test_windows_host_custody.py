@@ -105,6 +105,37 @@ def test_host_rejects_generic_signing_and_bad_pin(authority):
         broker.request({**req, "pin": "0"*64, "payload": b"syn.operator-status/1\0{}".hex()})
 
 
+def test_host_signs_only_canonical_context_receipts_without_a_prompt():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    vault = FakeVault()
+    seed = b"\x21" * 32
+    identity = core.public_identity(seed)
+    vault.create_identity("syn.operator/owner", seed, identity)
+    prompts = []
+    broker = core.Authority(vault, approve=lambda prompt: prompts.append(prompt) or False)
+    body = {"profile": "syn.local-rpc-receipt/1", "method": "context.dispatch", "boot_id": "a" * 32,
+            "workspace_id": "6f00d39f-4ec6-4567-8596-c176cdaf318f",
+            "request_id": "adc1e27f-3341-4bc8-a78a-9ee0f5d79e1c", "route_sha256": "b" * 64,
+            "challenge": "c" * 64, "request_sha256": "d" * 64, "reply_sha256": "e" * 64, "size": 12}
+    req = {"op": "sign", "service": "syn.operator", "account": "owner", "pin": identity["base_public_key_hash"]}
+    domain = core.LOCAL_RPC_RECEIPT_DOMAIN
+    payload = domain + core.canonical(body)
+    signature = bytes.fromhex(broker.request({**req, "payload": payload.hex()}))
+    Ed25519PublicKey.from_public_bytes(bytes.fromhex(identity["base_public_key"])).verify(signature, payload)
+    for raw in (core.canonical({**body, "size": True}), core.canonical({**body, "reply_sha256": "bad"}),
+                core.canonical({**body, "extra": "data"}), b" " + core.canonical(body)):
+        with pytest.raises(ValueError, match="Invalid canonical Context receipt"):
+            broker.request({**req, "payload": (domain + raw).hex()})
+    assert prompts == []
+    for other in (domain + core.canonical({**body, "method": "browser.command"}),
+                  domain + core.canonical({**body, "method": "mcp.command"}),
+                  b"syn.agent.group-certificate.v1\0{}"):
+        with pytest.raises(ValueError, match="approval declined"):
+            broker.request({**req, "payload": other.hex()})
+    assert len(prompts) == 3
+
+
 def test_group_key_requires_host_approval_and_canonical_uuid(authority, monkeypatch):
     broker, vault, identity = authority
     broker.request({"op": "create", "service": "syn.operator", "account": "owner"})

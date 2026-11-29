@@ -22,6 +22,7 @@ PROFILE = "syn-icarus-ed25519-bip32-v2"
 PUBLIC_TYPE = "synny://type/syn-operator-public-identity-v1"
 DERIVE_DOMAIN = b"syn.private-group.hkdf-sha256.v1\0"
 MAX_REQUEST = 140_000
+LOCAL_RPC_RECEIPT_DOMAIN = b"syn.local-rpc-receipt/1\0"
 
 # A caller never receives generic/raw signing. All currently supported operator
 # transcripts have a domain prefix from the installed version of Syn.
@@ -43,7 +44,7 @@ SIGN_DOMAINS = (
     b"syn.operator.agent-adoption.v1\0",
     b"syn.lan-transport-receipt.v1\0",
     b"syn.lan-transport-proof.v1\0",
-    b"syn.local-rpc-receipt/1\0",
+    LOCAL_RPC_RECEIPT_DOMAIN,
 )
 ROOT_SUFFIXES = frozenset((
     "entropy", "root_xprivate", "root_public", "root_chain", "base_xprivate",
@@ -54,6 +55,39 @@ ROOT_SUFFIXES = frozenset((
 def canonical(value):
     return json.dumps(value, ensure_ascii=True, sort_keys=True,
                       separators=(",", ":"), allow_nan=False).encode("ascii")
+
+
+def _is_context_receipt(payload):
+    """Recognize only the canonical, digest-only Context acknowledgement."""
+    if not payload.startswith(LOCAL_RPC_RECEIPT_DOMAIN):
+        return False
+    raw = payload[len(LOCAL_RPC_RECEIPT_DOMAIN):]
+    if len(raw) > 1024:
+        raise ValueError("Oversized local RPC receipt")
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Invalid local RPC receipt") from error
+    if not isinstance(body, dict):
+        raise ValueError("Invalid local RPC receipt")
+    if body.get("method") != "context.dispatch":
+        return False
+    digest_fields = {"route_sha256", "challenge", "request_sha256", "reply_sha256"}
+    if (set(body) != {"profile", "boot_id", "workspace_id", "method", "request_id", "size", *digest_fields}
+            or body["profile"] != "syn.local-rpc-receipt/1"
+            or not _hex_string(body["boot_id"], 32)
+            or not all(_hex_string(body[key], 64) for key in digest_fields)
+            or type(body["size"]) is not int or not 0 <= body["size"] <= 2 * 1024 * 1024
+            or raw != canonical(body)):
+        raise ValueError("Invalid canonical Context receipt")
+    for key in ("workspace_id", "request_id"):
+        if not isinstance(body[key], str) or str(UUID(body[key])) != body[key]:
+            raise ValueError("Invalid canonical Context receipt identity")
+    return True
+
+
+def _hex_string(value, length):
+    return isinstance(value, str) and len(value) == length and re.fullmatch(r"[0-9a-f]+", value) is not None
 
 
 def safe_ref(value):
@@ -327,9 +361,10 @@ class Authority:
             payload = bytes.fromhex(req["payload"])
             if not any(payload.startswith(domain) for domain in SIGN_DOMAINS):
                 raise ValueError("Unknown Syn signature domain")
-            # Signing enrollment/grants/certificates/receipts changes trust.
-            # The Windows owner must authorize all such signatures.
-            if not payload.startswith((b"syn.operator-status/1\0", b"syn.operator.pulse.v1\0")):
+            # Context receipts attest an already-authorized local exchange.
+            # Enrollment and other trust-changing signatures require the owner.
+            noninteractive = payload.startswith((b"syn.operator-status/1\0", b"syn.operator.pulse.v1\0"))
+            if not noninteractive and not (service == "syn.operator" and _is_context_receipt(payload)):
                 label = payload.split(b"\0", 1)[0].decode("ascii", errors="replace")
                 if not self.approve("Authorize Syn Operator signature for " + label + "?"):
                     raise ValueError("Host Operator signature approval declined")
