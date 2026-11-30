@@ -101,8 +101,11 @@ def bounded_secret_service_connections():
     """Real native reads/writes must fit the Agent's unchanged descriptor limit."""
     code = """
 import gc, json, resource
+from contextlib import closing
 from pathlib import Path
-from syn.operator.custody import _NoninteractiveSecretService
+import secretstorage
+from syn.operator.custody import _NoninteractiveSecretService, credential_transport
+from syn_client.operator_protocol import SynProtocolError
 gc.disable()
 resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
 before = len(list(Path('/proc/self/fd').iterdir()))
@@ -113,7 +116,24 @@ for index in range(200):
     assert backend.get_password('syn.fixture.connections', 'present') == 'disposable-fixture'
 after = len(list(Path('/proc/self/fd').iterdir()))
 assert after <= before + 2, 'Native credential operations leaked owned descriptors'
-print(json.dumps({'operations': 600, 'before_fds': before, 'after_fds': after, 'limit': 128}))
+with credential_transport():
+    for index in range(40):
+        value = 'disposable-update-' + str(index)
+        backend.set_password('syn.fixture.connections', 'present', value)
+        assert _NoninteractiveSecretService().get_password('syn.fixture.connections', 'present') == value
+    with closing(secretstorage.dbus_init()) as connection:
+        secretstorage.Collection(connection).lock()
+    try:
+        backend.get_password('syn.fixture.connections', 'present')
+    except SynProtocolError:
+        pass
+    else:
+        raise AssertionError('Shared credential transport concealed actual native locking')
+after_scope = len(list(Path('/proc/self/fd').iterdir()))
+assert after_scope <= before + 2, 'Scoped native credential transport leaked descriptors'
+print(json.dumps({'operations': 600, 'scoped_operations': 80, 'fresh_updates': 40,
+                  'locked_mid_scope_refused': True, 'before_fds': before,
+                  'after_fds': after_scope, 'limit': 128}))
 """
     receipt = json.loads(checked([sys.executable, "-I", "-B", "-c", code], timeout=60))
     print("Native credential descriptor lifetime passed: " + json.dumps(receipt, sort_keys=True), flush=True)
@@ -184,6 +204,11 @@ def native_fixture(directory: Path):
         _native_backend().get_password("syn.fixture.probe", "absent")
         print("Native private-terminal creation, no-echo, wrong-password refusal and repeated unlock passed", flush=True)
         bounded_secret_service_connections()
+        # The child deliberately locked this disposable collection during a
+        # live transport scope. Explicit fixture-only unlock restores it.
+        after_scope_unlock = private_linux_unlock_fixture(password, environment)
+        assert after_scope_unlock["password_prompt"] and not after_scope_unlock["new_password_confirmed"]
+        _native_backend().get_password("syn.fixture.probe", "absent")
         yield lock
     finally:
         if daemon.poll() is None:
