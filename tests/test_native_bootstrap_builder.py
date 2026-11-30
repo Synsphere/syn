@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import os
 import sys
 import tomllib
 import zipfile
@@ -109,6 +110,43 @@ def test_component_is_closed_hashed_and_keeps_primary_version(tmp_path):
     other.mkdir()
     with pytest.raises(factory.BuildRefused):
         factory.write_component(other, "potbot-runner", "0.5.0.dev24", [primary, client])
+
+
+def test_uv_generated_ignore_metadata_is_not_a_second_distribution(tmp_path):
+    primary = wheel(tmp_path, "fixturedep", "1.0")
+    (tmp_path / ".gitignore").write_bytes(b"*")
+    assert factory.built_wheel(tmp_path) == primary
+    assert factory.wheel_identity(primary) == ("fixturedep", "1.0")
+
+
+@pytest.mark.parametrize(
+    "fault", ["empty", "two-wheels", "foreign-file", "changed-ignore", "ignore-directory"]
+)
+def test_source_build_output_remains_closed(fault, tmp_path):
+    if fault != "empty":
+        wheel(tmp_path, "fixturedep", "1.0")
+    if fault == "two-wheels":
+        wheel(tmp_path, "foreign", "1.0")
+    elif fault == "foreign-file":
+        (tmp_path / "unreviewed.py").write_bytes(b"no")
+    elif fault == "changed-ignore":
+        (tmp_path / ".gitignore").write_bytes(b"*\n")
+    elif fault == "ignore-directory":
+        (tmp_path / ".gitignore").mkdir()
+    with pytest.raises(factory.BuildRefused):
+        factory.built_wheel(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native source build symlink refusal requires POSIX")
+def test_source_build_cannot_return_a_linked_wheel(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    primary = wheel(outside, "fixturedep", "1.0")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / primary.name).symlink_to(primary)
+    with pytest.raises(factory.BuildRefused):
+        factory.built_wheel(output)
 
 
 def test_build_children_do_not_receive_secrets_or_other_project_caches(tmp_path, monkeypatch):

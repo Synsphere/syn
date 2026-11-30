@@ -224,6 +224,24 @@ def wheel_identity(path: Path) -> tuple[str, str]:
     return canonicalize_name(value["Name"]), str(Version(value["Version"]))
 
 
+def built_wheel(directory: Path) -> Path:
+    """Accept one regular wheel and only uv's exact generated ignore metadata."""
+    entries = list(directory.iterdir())
+    candidates = [path for path in entries if path.suffix == ".whl"]
+    if len(candidates) != 1:
+        raise BuildRefused("Source build did not produce one binary wheel")
+    wheel = candidates[0]
+    for path in entries:
+        info = path.lstat()
+        if path.is_symlink() or not stat.S_ISREG(info.st_mode):
+            raise BuildRefused("Source build output is linked or not a regular file")
+        if path == wheel:
+            continue
+        if path.name != ".gitignore" or regular(path, 1) != b"*":
+            raise BuildRefused("Source build produced undeclared output")
+    return wheel
+
+
 def materialize(
     artifacts: list[Artifact], work: Path, uv: str, allowed_sources: set[str]
 ) -> tuple[list[Path], list[dict[str, Any]]]:
@@ -258,10 +276,7 @@ def materialize(
                 work,
                 "build-" + artifact.distribution,
             )
-            candidates = list(output.iterdir())
-            if len(candidates) != 1 or candidates[0].suffix != ".whl":
-                raise BuildRefused("Source build did not produce one binary wheel")
-            wheel = candidates[0]
+            wheel = built_wheel(output)
         else:
             wheel = original
         if wheel_identity(wheel) != (artifact.distribution, artifact.version):
