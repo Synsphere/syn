@@ -470,6 +470,9 @@ def verify(
                 or not 0 < row.file_size <= MAX_PAYLOAD
             ):
                 raise BootstrapError("Unsafe cache archive entry")
+        # Manifests reference sibling signatures; bound the complete directory
+        # before any member can be decompressed through such a reference.
+        for row in entries:
             pin = expected[row.filename]
             if row.filename.endswith("payload.zip"):
                 with archive.open(row) as stream:

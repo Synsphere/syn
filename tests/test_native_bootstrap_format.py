@@ -196,3 +196,40 @@ def test_duplicate_or_noncanonical_source_documents_are_refused():
     for raw in (b'{"a":1,"a":2}', b'{ "a": 1 }', b'{"a":NaN}'):
         with pytest.raises(ValueError):
             signer.load(raw)
+
+
+def test_every_cache_entry_is_bounded_before_reading_a_referenced_signature(
+    fixture, tmp_path, monkeypatch
+):
+    source, selection, authority, seed, _report = fixture
+    output = tmp_path / "signed"
+    outer = signer.sign(source, selection, "e" * 40, authority, seed, output)
+    artifact = output / outer["archive"]["name"]
+    with zipfile.ZipFile(artifact) as archive:
+        entries = [(row, archive.read(row)) for row in archive.infolist()]
+    # A manifest precedes its signature. Even authenticated malformed metadata
+    # must fail its size check before any sibling is decompressed.
+    signature_name = next(
+        row.filename for row, _data in entries if row.filename.endswith("signature.json")
+    )
+    rebuilt = io.BytesIO()
+    with zipfile.ZipFile(rebuilt, "w") as archive:
+        for row, data in entries:
+            archive.writestr(row, b"x" * 4097 if row.filename == signature_name else data)
+    artifact.write_bytes(rebuilt.getvalue())
+    outer["archive"].update(sha256=signer.sha(artifact), bytes=artifact.stat().st_size)
+    raw = signer.canonical(outer)
+    (output / "native-bootstrap-release.json").write_bytes(raw)
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    (output / "native-bootstrap-release.sig.json").write_bytes(
+        signer.signature(raw, signer.OUTER_DOMAIN, key)
+    )
+    monkeypatch.setattr(
+        zipfile.ZipFile,
+        "read",
+        lambda *_args, **_kwargs: pytest.fail(
+            "A member was read before all metadata bounds passed"
+        ),
+    )
+    with pytest.raises(signer.BootstrapError, match="leaf bound"):
+        signer.verify(output, hashlib.sha256(raw).hexdigest(), authority, selection, "e" * 40)
