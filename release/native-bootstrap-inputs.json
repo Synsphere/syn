@@ -1,0 +1,9 @@
+{
+  "syn_version": "0.11.4",
+  "syn_source": "ebb6c92b830fd7796c27cf0c39e28ef5565c3f12",
+  "syn_manifest_sha256": "683dfdf690a91dfdfd7f8c951bd7fe3baf74ca1bc42319d349dd892cc7c39ce4",
+  "potbot_version": "0.5.0.dev24",
+  "potbot_source": "d4fe879b8bd6aa9317d2b21bd660adf9fb5201b5",
+  "potbot_manifest_sha256": "8e54cd0f07763b42d44bbe3cdaaf0ccd2f971f800bc001a6a89b78d4c66344cd",
+  "potbot_wheel_sha256": "df0e488f16d2069908a8dd69e5c63017b46d804b15f5a87a7c8bf82666f0eaf3"
+}
