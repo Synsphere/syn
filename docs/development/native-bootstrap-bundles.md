@@ -11,7 +11,7 @@ It does not replace either project's immutable version or enroll an operator.
 Actual disposable Syn/Xpra/Qt CI capture from Potbot's native Connect/Use guide.
 Home admission and grant replication are synthetic in that fixture. This image
 shows the destination interface; it is not physical-host or frame-rate evidence.
-The [illustrated Prepare guide](https://github.com/Synsphere/Potbot/blob/v0.5.0.dev24/docs/implementation/rw03-authenticated-ssh-prepare.md)
+The [illustrated Prepare guide](https://github.com/Synsphere/Potbot/blob/v0.5.0.dev26/docs/implementation/rw03-authenticated-ssh-prepare.md)
 retains actual widget captures and a captioned control demonstration. No new
 screen recording is claimed here: this factory runs in headless CI. A generated
 illustration would add no evidence beyond the contract diagram below.
@@ -54,8 +54,9 @@ twelve nested vendored records exposed the former assumptions. The
 [exact dependency reference](../../tests/fixtures/native-bootstrap-wheel-metadata.json)
 retains independently verified wheel hashes and observed shapes. Vendored
 metadata, licences, data and the original wheel bytes remain intact; ambiguous,
-missing or oversized identities still fail. The Potbot cache reader must include
-the same correction: published dev24/dev25 cannot qualify the complete pair.
+missing or oversized identities still fail. The factory now selects independently
+verified Potbot 0.5.0.dev26, whose cache reader includes the same correction. The
+earlier published dev24/dev25 readers cannot qualify the complete pair.
 
 `release/native-bootstrap-inputs.json` selects complete source SHAs and independent
 manifest/wheel digests. A pull request exercises the full build and real Potbot

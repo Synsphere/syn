@@ -103,8 +103,7 @@ def main() -> None:
     result = retrieve(selected, load_authority(args.authority), GitHub(), args.output)
     if os.environ.get("GITHUB_OUTPUT"):
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as target:
-            for key, value in vars(selected).items():
-                target.write(key + "=" + value + "\n")
+            target.writelines(key + "=" + value + "\n" for key, value in vars(selected).items())
     print(
         json.dumps(
             {

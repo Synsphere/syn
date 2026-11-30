@@ -504,9 +504,9 @@ def main() -> None:
         or potbot["clean_wheel_smoke"] != "passed"
     ):
         raise BuildRefused("Potbot input is not the exact clean tested source candidate/release")
-    if Version(potbot_version) < Version("0.5.0.dev24"):
+    if Version(potbot_version) < Version("0.5.0.dev26"):
         raise BuildRefused(
-            "Native bootstrap requires the production-capacity Potbot preview or newer"
+            "Native bootstrap requires the metadata-compatible Potbot 0.5.0.dev26 or newer"
         )
     potbot_wheel = args.potbot_directory / f"potbot-{potbot_version}-py3-none-any.whl"
     if (
