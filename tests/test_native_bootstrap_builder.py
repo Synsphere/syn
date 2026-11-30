@@ -80,16 +80,94 @@ def test_lock_url_and_independent_hash_cannot_be_replaced():
         selection.selected_artifact(changed)
 
 
-def wheel(directory, name, version):
+def wheel(
+    directory,
+    name,
+    version,
+    *,
+    size=0,
+    vendors=0,
+    root=True,
+    second_root=False,
+    duplicate_header=False,
+):
+    metadata = (
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+        + ("Name: foreign\n" if duplicate_header else "")
+        + "\n"
+    ).encode()
+    if size:
+        assert size >= len(metadata)
+        metadata += b"x" * (size - len(metadata))
     output = io.BytesIO()
-    with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr(
-            f"{name}-{version}.dist-info/METADATA",
-            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
-        )
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        if root:
+            archive.writestr(f"{name}-{version}.dist-info/METADATA", metadata)
+        if second_root:
+            archive.writestr("foreign-1.0.dist-info/METADATA", b"Name: foreign\nVersion: 1.0\n")
+        for index in range(vendors):
+            archive.writestr(
+                f"{name}/_vendor/library{index}-1.0.dist-info/METADATA",
+                b"Name: syn\nVersion: 0.11.4\n",
+            )
     path = directory / f"{name}-{version}-py3-none-any.whl"
     path.write_bytes(output.getvalue())
     return path
+
+
+@pytest.mark.parametrize("shape", ["pydantic", "setuptools"])
+def test_real_dependency_metadata_is_bounded_and_kept(tmp_path, shape):
+    selected = json.loads(
+        (ROOT / "tests/fixtures/native-bootstrap-wheel-metadata.json").read_bytes()
+    )["dependencies"][shape]
+    path = wheel(
+        tmp_path,
+        selected["distribution"],
+        selected["version"],
+        size=selected["top_level_metadata_bytes"],
+        vendors=selected["nested_records"],
+    )
+    original = path.read_bytes()
+    assert factory.wheel_identity(path) == (
+        selected["distribution"],
+        selected["version"],
+    )
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "fault", ["nested-only", "multiple-roots", "duplicate-header", "oversized"]
+)
+def test_dependency_identity_cannot_be_ambiguous_or_unbounded(tmp_path, fault):
+    arguments = (
+        {"root": False, "vendors": 1}
+        if fault == "nested-only"
+        else {"second_root": True}
+        if fault == "multiple-roots"
+        else {"duplicate_header": True}
+        if fault == "duplicate-header"
+        else {"size": 256 * 1024 + 1}
+    )
+    path = wheel(tmp_path, "fixturedep", "1.0", **arguments)
+    with pytest.raises(factory.BuildRefused):
+        factory.wheel_identity(path)
+
+
+def test_dependency_metadata_limit_is_checked_before_member_read(tmp_path, monkeypatch):
+    path = wheel(tmp_path, "fixturedep", "1.0", size=256 * 1024 + 1)
+    original = zipfile.ZipFile.read
+    oversized_read = []
+
+    def read(archive, name, *args, **kwargs):
+        entry = archive.getinfo(name) if isinstance(name, str) else name
+        if entry.filename.endswith(".dist-info/METADATA") and entry.file_size > 256 * 1024:
+            oversized_read.append(entry.filename)
+        return original(archive, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", read)
+    with pytest.raises(factory.BuildRefused):
+        factory.wheel_identity(path)
+    assert not oversized_read
 
 
 def test_component_is_closed_hashed_and_keeps_primary_version(tmp_path):

@@ -48,6 +48,15 @@ Static geodata in the locked187MB expanded wheel are package assets, not model
 weights. Actual successful CI receipts, rather than these size estimates,
 determine whether a pair is installable.
 
+Wheel identity uses exactly one top-level `.dist-info/METADATA` record, bounded
+to256KiB before reading. Pydantic2.13.4's109,397-byte record and Setuptools84.2.1's
+twelve nested vendored records exposed the former assumptions. The
+[exact dependency reference](../../tests/fixtures/native-bootstrap-wheel-metadata.json)
+retains independently verified wheel hashes and observed shapes. Vendored
+metadata, licences, data and the original wheel bytes remain intact; ambiguous,
+missing or oversized identities still fail. The Potbot cache reader must include
+the same correction: published dev24/dev25 cannot qualify the complete pair.
+
 `release/native-bootstrap-inputs.json` selects complete source SHAs and independent
 manifest/wheel digests. A pull request exercises the full build and real Potbot
 cache reader. The cache test uses a deliberately public fixture authority and

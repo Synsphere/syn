@@ -52,6 +52,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 MAX_LOCK = 1024**2
 MAX_COMMAND_LOG = 2 * 1024**2
+MAX_WHEEL_METADATA = 256 * 1024
 
 
 def canonical(value: Any) -> bytes:
@@ -214,14 +215,17 @@ def wheel_identity(path: Path) -> tuple[str, str]:
     inspect_wheel(path, maximum_expanded_bytes=MAX_EXPANDED_WHEEL)
     with zipfile.ZipFile(path) as archive:
         members = [
-            row for row in archive.infolist() if row.filename.endswith(".dist-info/METADATA")
+            row
+            for row in archive.infolist()
+            if row.filename.endswith(".dist-info/METADATA") and len(row.filename.split("/")) == 2
         ]
-        if len(members) != 1 or not 0 < members[0].file_size <= 65536:
-            raise BuildRefused("Wheel metadata is missing or oversized")
+        if len(members) != 1 or not 0 < members[0].file_size <= MAX_WHEEL_METADATA:
+            raise BuildRefused("Wheel metadata is missing, ambiguous or oversized")
         value = BytesParser().parsebytes(archive.read(members[0]))
-    if len(value.get_all("Name", [])) != 1 or len(value.get_all("Version", [])) != 1:
-        raise BuildRefused("Wheel identity metadata is ambiguous")
-    return canonicalize_name(value["Name"]), str(Version(value["Version"]))
+    names, versions = value.get_all("Name", []), value.get_all("Version", [])
+    if len(names) != 1 or len(versions) != 1 or not names[0] or not versions[0]:
+        raise BuildRefused("Wheel identity metadata is missing or ambiguous")
+    return canonicalize_name(names[0]), str(Version(versions[0]))
 
 
 def built_wheel(directory: Path) -> Path:
